@@ -129,7 +129,7 @@ Documentação:
 - [`docs/diagramas.md`](docs/diagramas.md): **comece por aqui.** O sistema inteiro em 12 diagramas:
   contexto, contêineres, login por risco, vida da sessão, trilha de auditoria, ameaças e controles.
 - [`docs/avaliacao.md`](docs/avaliacao.md): como a arquitetura é avaliada, o que do projeto de pesquisa
-  está em cada lugar do código, as diferenças e os limites. O último resultado está em
+  está em cada lugar do código, as decisões que mudaram o projeto e os limites. O último resultado está em
   [`docs/avaliacao/resultado.md`](docs/avaliacao/resultado.md).
 - [`docs/modelo-de-dados.md`](docs/modelo-de-dados.md): as tabelas, os schemas e o porquê de cada
   decisão.

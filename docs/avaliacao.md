@@ -66,25 +66,27 @@ o relatório não contém segredo nem token.
 
 ## Do projeto de pesquisa ao código
 
-O que o projeto de pesquisa promete, onde está e como se verifica. Onde a implementação ficou
-**diferente** do texto, a diferença está dita.
+O que o projeto de pesquisa promete, onde está e como se verifica. O texto do projeto foi ajustado em
+29/12/2026 para acompanhar o que foi implementado; as decisões que levaram ao ajuste estão logo abaixo.
 
 | Prometido | Situação | Onde está | Verificação |
 |---|---|---|---|
 | Autenticação centralizada, com uma identidade em várias organizações | feito | `USUARIO` + `USUARIO_EMPRESA`; `ConvitesDeVinculo` | C17, C18 |
 | Controle de acesso baseado em papéis | feito | `PERFIL`, `PERMISSAO`, `@Exige`, gatilhos do `14_autorizacao.sql` | C19 a C25 |
 | Isolamento entre organizações que dividem banco e esquema | feito, **na aplicação** | sessão presa à empresa; cada serviço confere o dono do registro | C13 a C18; `AutorizacaoApiTest` |
-| Autenticação multifator condicionada ao dispositivo e à localização | feito, com diferenças | `DispositivosConfiaveis`, `ServicoDeSenha` | C01 a C05 |
-| Expiração de credenciais e sessões | feito | token de 15 min com teto de 8 h; convite, link e confiança no computador vencem | C10, C27; `SenhaApiTest` |
-| Rotação periódica de credenciais | feito para o **banco**; não para a senha das pessoas | `rotate-api-password.ps1`; perfis de senha do Oracle; painel cobra aos 90 dias | `Test-CadastroDeContas` |
+| Autenticação multifator condicionada ao dispositivo e à rede de origem; obrigatória para administradores que entram com senha | feito | `DispositivosConfiaveis`, `ServicoDeSenha` | C01 a C05 |
+| Expiração de sessões | feito | token de 15 min com teto de 8 h; convite, link e confiança no computador vencem | C10, C27; `SenhaApiTest` |
+| Rotação periódica das credenciais técnicas de acesso ao banco | feito | `rotate-api-password.ps1`; perfis de senha do Oracle; painel cobra aos 90 dias | `Test-CadastroDeContas` |
 | Trilha de auditoria completa e íntegra | feito, com um limite | cinco logs; três encadeados por hash, com âncora no Vault | todos os cenários; C28 |
 | Políticas de segurança nativas do banco | feito | perfis de senha, auditoria unificada, TDE, VPD, contas por proxy | suíte do `regras-banco-usp` |
-| Autenticação e acesso a dados em microsserviços separados | **diferente** | uma API com os módulos `login` e `autorizacao` separados, e o BFF como segundo serviço | ver abaixo |
+| Dois microsserviços: o central (identidade, permissões e dados) e o intermediário (interface e sessão) | feito | a API, com os módulos `login` e `autorizacao` separados, e o BFF | C11; suíte do `bff-banco-usp` |
 
-### As diferenças, e por quê
+### As decisões que mudaram o projeto, e por quê
 
-- **Uma API em vez de dois microsserviços.** O projeto prevê um serviço de autenticação e outro de
-  acesso ao banco. Aqui são dois serviços, com outra divisão: o **BFF** (sessão e site) e a **API**
+A primeira versão do projeto previa outra coisa nestes pontos.
+
+- **Outra divisão dos dois microsserviços.** A primeira versão previa um serviço de autenticação e
+  outro de acesso ao banco. Continuam sendo dois, divididos de outro jeito: o **BFF** (sessão e site) e a **API**
   (identidade, autorização e dados). Autenticação e dados ficaram juntos porque o cargo é conferido no
   banco a cada pedido; separados, cada pedido faria uma chamada de rede a mais, ou o cargo iria dentro
   do token e uma revogação deixaria de valer na hora. A fronteira existe no código (o módulo `login` não
@@ -100,10 +102,10 @@ O que o projeto de pesquisa promete, onde está e como se verifica. Onde a imple
   periódica sem indício de vazamento, porque ela leva a senhas piores. No lugar há bloqueio por
   tentativas, recusa de senhas comuns e aviso por e-mail. As credenciais **técnicas** (contas de banco)
   têm prazo.
-- **"Sistemas distintos"** ainda não é um conceito do modelo: a identidade serve a várias empresas num
+- **"Sistemas distintos"** ficou como evolução futura: a identidade serve a várias empresas num
   sistema só. Para servir a outros sistemas, faltaria dizer a qual sistema cada perfil pertence.
-- **Java 24**, e não 21: foi a versão adotada no desenvolvimento, e o `pom.xml` a exige. Não é LTS; para
-  um sistema em produção, o caminho seria a LTS seguinte.
+- **Java 24**, e não 21 como na primeira versão: foi a versão adotada no desenvolvimento, e o
+  `pom.xml` a exige. Não é LTS; para um sistema em produção, o caminho seria a LTS seguinte.
 
 ### Zero Trust: o que se aplica
 

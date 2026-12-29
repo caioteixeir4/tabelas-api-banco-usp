@@ -162,13 +162,13 @@ public class Tokens {
                 + " WHERE PASSKEY_ID = ? AND REVOGADO_EM IS NULL", motivo, passkeyId);
     }
 
-    /** Derruba as sessoes do usuario presas a uma empresa (o acesso a ela foi desativado). */
     /** Derruba as sessoes de TODOS presas a uma empresa (ex.: a empresa foi inativada). */
     public int revogarTodosDaEmpresa(long empresaId, String motivo) {
         return jdbc.update("UPDATE " + schemas.sessao("TOKEN") + " SET REVOGADO_EM = SYS_EXTRACT_UTC(SYSTIMESTAMP), MOTIVO_REVOGACAO = ?"
                 + " WHERE EMPRESA_ID = ? AND REVOGADO_EM IS NULL", motivo, empresaId);
     }
 
+    /** Derruba as sessoes do usuario presas a uma empresa (o acesso a ela foi desativado). */
     public int revogarDaEmpresa(long usuarioId, long empresaId, String motivo) {
         return jdbc.update("UPDATE " + schemas.sessao("TOKEN") + " SET REVOGADO_EM = SYS_EXTRACT_UTC(SYSTIMESTAMP), MOTIVO_REVOGACAO = ?"
                 + " WHERE USUARIO_ID = ? AND EMPRESA_ID = ? AND REVOGADO_EM IS NULL", motivo, usuarioId, empresaId);

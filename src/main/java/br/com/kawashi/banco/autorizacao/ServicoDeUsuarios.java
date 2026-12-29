@@ -61,16 +61,21 @@ public class ServicoDeUsuarios {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> listar() {
         long empresa = empresa();
-        return jdbc.query("SELECT USUARIO_ID, NOME, CARGO, PERFIL, ATIVO, PASSKEYS_ATIVAS, ULTIMO_LOGIN_EM FROM "
-                + schemas.login("V_USUARIO_ACESSOS") + " WHERE EMPRESA_ID = ? ORDER BY NOME, USUARIO_ID", (r, n) -> {
+        return jdbc.query("SELECT v.USUARIO_ID, v.NOME, v.CARGO, v.PERFIL, v.ATIVO, v.PASSKEYS_ATIVAS, v.ULTIMO_LOGIN_EM,"
+                + " CASE WHEN u.SENHA_HASH IS NULL THEN 0 ELSE 1 END, CASE WHEN u.TOTP_ATIVADO_EM IS NULL THEN 0 ELSE 1 END, u.PESSOA_ID FROM "
+                + schemas.login("V_USUARIO_ACESSOS") + " v JOIN " + schemas.login("USUARIO") + " u ON u.ID = v.USUARIO_ID"
+                + " WHERE v.EMPRESA_ID = ? ORDER BY v.NOME, v.USUARIO_ID", (r, n) -> {
                     Map<String, Object> u = new LinkedHashMap<>();
                     u.put("usuarioId", r.getLong(1));
+                    u.put("pessoaId", r.getLong(10));
                     u.put("nome", r.getString(2));
                     u.put("cargo", r.getString(3));
                     u.put("perfil", r.getString(4));
                     u.put("ativo", r.getBoolean(5));
                     u.put("passkeysAtivas", r.getInt(6));
                     u.put("ultimoLoginEm", r.getTimestamp(7) == null ? null : r.getTimestamp(7).toLocalDateTime().atOffset(ZoneOffset.UTC));
+                    u.put("temSenha", r.getInt(8) == 1);
+                    u.put("doisFatores", r.getInt(9) == 1);
                     return u;
                 }, empresa);
     }

@@ -49,4 +49,30 @@ public final class Ips {
         }
         return ip;
     }
+
+    /**
+     * A rede de um IP, bem mais larga que o {@link #grupo}: /16 no IPv4 e /48 no IPv6. Serve para
+     * notar que um computador "mudou de lugar" sem estranhar a troca comum de endereco do provedor.
+     * Nao e localizacao exata: e um sinal barato, que nao depende de nenhum servico de fora.
+     */
+    public static String rede(String ip) {
+        String g = grupo(ip);
+        if (g == null || g.isBlank()) {
+            return g;
+        }
+        String[] partes = g.split("[.]");
+        if (partes.length == 4) {
+            return partes[0] + "." + partes[1] + ".0.0/16";
+        }
+        if (g.endsWith("::/64")) {
+            String[] blocos = g.split(":");
+            return blocos[0] + ":" + blocos[1] + ":" + blocos[2] + "::/48";
+        }
+        return g;
+    }
+
+    /** Os dois enderecos sao conhecidos e da mesma rede. Sem um deles, nao da para afirmar: falso. */
+    public static boolean mesmaRede(String a, String b) {
+        return a != null && !a.isBlank() && b != null && !b.isBlank() && rede(a).equals(rede(b));
+    }
 }

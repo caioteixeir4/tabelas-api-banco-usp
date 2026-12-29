@@ -9,6 +9,7 @@ import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 import br.com.kawashi.banco.compartilhado.erros.AcessoNegadoException;
+import br.com.kawashi.banco.login.ServicoDeSenha;
 import br.com.kawashi.banco.login.SessaoAtual;
 import br.com.kawashi.banco.login.Termos;
 import br.com.kawashi.banco.login.Tokens;
@@ -22,7 +23,8 @@ import jakarta.servlet.http.HttpServletResponse;
  * no {@code AutenticacaoFilter}.
  *
  * <p>Antes da regra, o aceite dos termos vigentes ({@link Termos}): com pendencia, 403 "Aceite os
- * termos" em qualquer rota de negocio.
+ * termos" em qualquer rota de negocio. Depois, o 2FA de quem virou administrador com a sessao de
+ * senha ja aberta ({@link ServicoDeSenha#faltaO2fa}): 403 "Ative o 2FA".
  *
  * <p>Rota de /api SEM a marca {@code @Exige} e recusada (403) e o erro vai para o log: a regra
  * esquecida fecha a rota, nunca abre.
@@ -34,8 +36,10 @@ public class FiltroDePermissao implements HandlerInterceptor, WebMvcConfigurer {
 
     private final Autorizacao autorizacao;
     private final Termos termos;
+    private final ServicoDeSenha senhas;
 
-    public FiltroDePermissao(Autorizacao autorizacao, Termos termos) {
+    public FiltroDePermissao(Autorizacao autorizacao, Termos termos, ServicoDeSenha senhas) {
+        this.senhas = senhas;
         this.autorizacao = autorizacao;
         this.termos = termos;
     }
@@ -60,6 +64,10 @@ public class FiltroDePermissao implements HandlerInterceptor, WebMvcConfigurer {
         if (termos.temPendencia(sessao.usuarioId())) {
             // LGPD: sem o aceite das versoes vigentes, nada de negocio (nem da plataforma).
             throw new AcessoNegadoException("Aceite os termos", "Aceite os termos de uso e a política de privacidade vigentes (/api/auth/termos).");
+        }
+        if (senhas.faltaO2fa(sessao)) {
+            // Virou administrador com a sessao de senha ja aberta: sem o 2FA, nao usa o poder.
+            throw new AcessoNegadoException("Ative o 2FA", "Administrador precisa do segundo fator: ative o app autenticador para continuar.");
         }
         if (regra.adminPlataforma()) {
             if (!autorizacao.ehAdminPlataforma(sessao.usuarioId())) {

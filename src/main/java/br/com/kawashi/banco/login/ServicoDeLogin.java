@@ -23,7 +23,8 @@ import br.com.kawashi.banco.login.ParametrosDeSeguranca.Parametros;
  *       {@code IP_BLOQUEIO_MINUTOS} (robo testando credenciais, codigos ou convites);</li>
  *   <li>codigo de recuperacao da so um token de escopo CADASTRAR_PASSKEY e derruba as outras
  *       sessoes;</li>
- *   <li>a ultima passkey ativa nao pode ser removida (a pessoa ficaria sem como entrar).</li>
+ *   <li>a ultima passkey ativa so pode ser removida se a conta tem senha (senao a pessoa ficaria sem
+ *       como entrar).</li>
  * </ul>
  * As recusas NAO lancam excecao dentro da transacao, senao a tentativa e o bloqueio de IP seriam
  * desfeitos junto: o resultado volta como valor.
@@ -182,6 +183,7 @@ public class ServicoDeLogin {
         if ("NOVA_PASSKEY".equals(convite.get().finalidade())) {
             // Quem perdeu o acesso: as sessoes antigas (que podem estar com outra pessoa) caem.
             tokens.revogarTodos(usuarioId, "RECUPERACAO", null);
+            dispositivos.revogarTodos(usuarioId);
             avisos.aviso(usuarioId, "o acesso foi recuperado com um convite e uma passkey nova foi cadastrada; as outras sessões caíram", ip);
         }
         List<String> novos = codigos.gerar(usuarioId, p.codigosRecuperacao());
@@ -210,11 +212,12 @@ public class ServicoDeLogin {
             return falhou("CODIGO_RECUPERACAO", "CODIGO_INVALIDO", usuarioId, ip, p);
         }
         int caidas = tokens.revogarTodos(usuarioId, "RECUPERACAO", null);
+        dispositivos.revogarTodos(usuarioId);  // o computador pode estar com quem levou o aparelho
         Tokens.TokenEmitido token = tokens.emitir(usuarioId, null, "CADASTRAR_PASSKEY", ip, p);
         tentativa("CODIGO_RECUPERACAO", usuarioId, ip, true, null);
         log.registrar("CODIGO_USADO", usuarioId, caidas + " sessao(oes) derrubada(s); token so para cadastrar passkey", ip,
                 LogDeSeguranca.quem(usuarioId));
-        avisos.aviso(usuarioId, "um código de recuperação foi usado e as outras sessões caíram", ip);
+        avisos.aviso(usuarioId, "um código de recuperação foi usado; as outras sessões caíram e os computadores de confiança foram esquecidos", ip);
         return new Entrou(token, null);
     }
 
@@ -248,13 +251,21 @@ public class ServicoDeLogin {
         return passkeys.listar(sessao.usuarioId());
     }
 
+    /** Os ultimos acontecimentos da conta, para a propria pessoa reconhecer (ou estranhar). */
+    @Transactional(readOnly = true)
+    public List<LogDeSeguranca.Atividade> atividadeDe(Tokens.Sessao sessao) {
+        return log.atividade(sessao.usuarioId());
+    }
+
     @Transactional
     public void removerPasskey(Tokens.Sessao sessao, long passkeyId, String ip) {
         exigirConfirmacao(sessao);
-        List<String> ativas = passkeys.ativasDoUsuario(sessao.usuarioId());
-        if (ativas.size() <= 1) {
-            throw new RegraDeNegocioException("Esta é a sua única passkey: cadastre outra antes de remover esta, senão você "
-                    + "fica sem como entrar.");
+        // Trava a conta: duas remocoes ao mesmo tempo nao podem ver, cada uma, a passkey que a outra tira.
+        jdbc.queryForList("SELECT ID FROM " + schemas.login("USUARIO") + " WHERE ID = ? FOR UPDATE", Long.class, sessao.usuarioId());
+        boolean temSenha = usuarios.credenciais(sessao.usuarioId()).senhaHash() != null;
+        if (!temSenha && passkeys.ativasDoUsuario(sessao.usuarioId()).size() <= 1) {
+            throw new RegraDeNegocioException("Esta é a sua única passkey e a conta não tem senha: cadastre outra passkey ou crie "
+                    + "uma senha antes de remover esta, senão você fica sem como entrar.");
         }
         if (!passkeys.revogar(sessao.usuarioId(), passkeyId)) {
             throw new RecursoNaoEncontradoException("Passkey", passkeyId);

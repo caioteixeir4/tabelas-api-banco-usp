@@ -151,6 +151,46 @@ class AutorizacaoApiTest {
                 + " AND USUARIO_ID = ?", Long.class, admin.usuarioId())).isEqualTo(2L);
     }
 
+    /** O centro do trabalho: UMA identidade, com um papel em cada empresa. O papel vem da empresa da sessao. */
+    @Test
+    void aMesmaPessoaEAdministradoraNumaEmpresaEConsultaNaOutra() throws Exception {
+        long outra = usuarios.novo().empresaId();
+        jdbc.update("INSERT INTO " + schemas.login("USUARIO_EMPRESA") + " (USUARIO_ID, EMPRESA_ID, PERFIL_ID, ATUALIZADO_POR)"
+                + " SELECT ?, ?, ID, 'SCRIPT:TESTE' FROM " + schemas.login("PERFIL") + " WHERE EMPRESA_ID = ? AND NOME = 'CONSULTA'",
+                admin.usuarioId(), outra, outra);
+
+        api.get("/api/usuarios").andExpect(status().isOk())                        // administradora na primeira
+                .andExpect(jsonPath("$[0].usuarioId").value(admin.usuarioId()))
+                .andExpect(jsonPath("$[0].pessoaId").isNumber()).andExpect(jsonPath("$[0].temSenha").isBoolean());
+        api.get("/api/empresas/" + outra).andExpect(status().isNotFound());        // e nem ve a segunda daqui
+
+        Api naOutra = new Api(mvc, JsonPath.<String>read(Api.corpo(api.post("/api/auth/empresa", "{\"empresaId\":" + outra + "}")
+                .andExpect(status().isOk())), "$.token"));
+        naOutra.get("/api/auth/eu").andExpect(jsonPath("$.usuarioId").value(admin.usuarioId())).andExpect(jsonPath("$.empresaId").value(outra))
+                .andExpect(jsonPath("$.permissoes", org.hamcrest.Matchers.hasItem("PESSOA_LER")))
+                .andExpect(jsonPath("$.permissoes", org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasItem("PERFIL_GERENCIAR"))));
+        naOutra.get("/api/empresas/" + outra).andExpect(status().isOk());
+        naOutra.get("/api/usuarios").andExpect(status().isForbidden());
+        naOutra.get("/api/empresas/" + admin.empresaId()).andExpect(status().isNotFound());
+
+        // De volta a primeira, o poder de antes: nada vazou de uma empresa para a outra.
+        Api deVolta = new Api(mvc, JsonPath.<String>read(Api.corpo(naOutra.post("/api/auth/empresa", "{\"empresaId\":" + admin.empresaId() + "}")
+                .andExpect(status().isOk())), "$.token"));
+        deVolta.get("/api/usuarios").andExpect(status().isOk());
+    }
+
+    /** A recusa por perfil (403) e por empresa (404) fica no LOG_ACESSO com quem tentou. */
+    @Test
+    void acessoNegadoFicaNoLogDeAcessoComQuemTentou() throws Exception {
+        UsuarioDeTeste.Criado consulta = usuarios.naEmpresa(admin.empresaId(), "CONSULTA");
+        long alheia = usuarios.novo().empresaId();
+        Api c = usuarios.api(mvc, consulta);
+        c.get("/api/usuarios").andExpect(status().isForbidden());
+        c.get("/api/empresas/" + alheia).andExpect(status().isNotFound());
+        assertThat(jdbc.queryForList("SELECT CAMINHO || ' ' || STATUS FROM " + schemas.log("LOG_ACESSO") + " WHERE USUARIO = ? ORDER BY ID",
+                String.class, "USUARIO:" + consulta.usuarioId())).contains("/api/usuarios 403", "/api/empresas/" + alheia + " 404");
+    }
+
     // ---- usuarios, cargos e o log das trocas --------------------------------------------------
 
     @Test

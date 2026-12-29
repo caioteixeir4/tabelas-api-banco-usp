@@ -16,12 +16,12 @@ import br.com.kawashi.banco.compartilhado.erros.RegraDeNegocioException;
  * dados pessoais: vai cifrado para o banco, com uma impressao digital (HMAC) para a busca e a
  * unicidade.
  *
- * <p>Nao existe senha. O usuario nasce SEM passkey e com um convite de uso unico: e no link do
- * convite que a pessoa cadastra a primeira passkey. O "handle" WebAuthn (o identificador da conta
+ * <p>O usuario nasce SEM passkey e SEM senha, com um convite de uso unico: e no link do convite que a
+ * pessoa cria a senha ou cadastra a primeira passkey. O "handle" WebAuthn (o identificador da conta
  * que fica guardado no aparelho) e aleatorio: nao carrega e-mail, nome nem id do banco.
  *
- * <p>Ainda nao ha endpoint para criar usuario: isso depende da autorizacao (so um administrador
- * pode). Hoje quem cria e o script scripts/criar-usuario.ps1 (que usa este servico) e os testes.
+ * <p>Quem chama: o administrador da empresa (ServicoDeUsuarios), a plataforma ao criar uma empresa
+ * (PlataformaController) e, para o comeco e as emergencias, o scripts/criar-usuario.ps1.
  */
 @Service
 public class Usuarios {

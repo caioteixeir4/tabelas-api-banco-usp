@@ -246,6 +246,6 @@ public class PessoaService {
     }
 
     private static String formatar(BigDecimal percentual) {
-        return percentual.setScale(2, RoundingMode.HALF_UP).toPlainString();
+        return percentual.setScale(2, RoundingMode.HALF_UP).toPlainString().replace('.', ',');
     }
 }

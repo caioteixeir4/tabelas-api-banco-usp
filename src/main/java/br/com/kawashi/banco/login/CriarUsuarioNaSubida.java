@@ -15,11 +15,11 @@ import org.springframework.stereotype.Component;
 
 /**
  * Cria um usuario do login (ou um convite novo para quem perdeu o acesso) e encerra a aplicacao.
- * Usado pelo scripts/criar-usuario.ps1, que e o unico jeito de criar usuario enquanto nao existe a
- * autorizacao (criar usuario sera coisa de administrador, pela API). So liga com
+ * Usado pelo scripts/criar-usuario.ps1, que serve para o primeiro usuario e para emergencias (no dia a dia,
+ * quem cria e o administrador, pela API). So liga com
  * {@code app.criar-usuario.modo}.
  *
- * <p>Nao ha senha: o usuario nasce com um CONVITE de uso unico, e e no link dele que a pessoa
+ * <p>O usuario nasce com um CONVITE de uso unico, e e no link dele que a pessoa cria a senha ou
  * cadastra a passkey. O segredo do convite NUNCA vai para o log nem para a saida: e gravado no
  * arquivo indicado pela variavel de ambiente {@code CRIAR_USUARIO_ARQUIVO}, que o script le, guarda
  * no Vault e apaga.

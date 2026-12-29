@@ -74,7 +74,7 @@ public class AutenticacaoController {
 
     public record Eu(long usuarioId, long pessoaId, String escopo, OffsetDateTime expiraEm, OffsetDateTime expiraAbsolutoEm,
             Long empresaId, java.util.Set<String> permissoes, boolean adminPlataforma, boolean termosPendentes,
-            ServicoDeSenha.Conta conta) {
+            boolean exige2fa, ServicoDeSenha.Conta conta) {
     }
 
     // ---- pedidos do login por senha ----
@@ -229,10 +229,20 @@ public class AutenticacaoController {
                 FiltroDoBff.ipDoCliente(requisicao)), "Código inválido ou vencido. Entre de novo com a sua senha.");
     }
 
-    /** Sempre 204, exista a conta ou nao. */
+    /** Quanto "esqueci" demora, no minimo: bem mais que o trabalho de criar o link. */
+    static final long ESQUECI_MILISSEGUNDOS = 400;
+
+    /**
+     * Sempre 204, exista a conta ou nao, e sempre no mesmo tempo: criar o link leva mais que nao achar a
+     * conta, e a diferenca contaria quem tem conta. (O e-mail sai depois, em outra thread: ver CorreioSmtp.)
+     */
     @PostMapping("/senha/esqueci")
-    public ResponseEntity<Void> esqueci(@Valid @RequestBody PedidoDeEsqueci pedido, HttpServletRequest requisicao) {
+    public ResponseEntity<Void> esqueci(@Valid @RequestBody PedidoDeEsqueci pedido, HttpServletRequest requisicao) throws InterruptedException {
+        long fim = System.nanoTime() + ESQUECI_MILISSEGUNDOS * 1_000_000;
         senhas.esqueci(pedido.identificador(), FiltroDoBff.ipDoCliente(requisicao));
+        while (System.nanoTime() < fim) {
+            Thread.sleep(Math.max(1, (fim - System.nanoTime()) / 1_000_000));
+        }
         return ResponseEntity.noContent().build();
     }
 
@@ -344,6 +354,12 @@ public class AutenticacaoController {
         return servico.passkeysDe(sessao(requisicao));
     }
 
+    /** O que aconteceu na conta (entradas, recusas, mudancas de seguranca), do mais novo ao mais antigo. */
+    @GetMapping("/atividade")
+    public List<LogDeSeguranca.Atividade> atividade(HttpServletRequest requisicao) {
+        return servico.atividadeDe(sessao(requisicao));
+    }
+
     @PostMapping("/passkeys/opcoes")
     public Map<String, Object> opcoesDeNovaPasskey(HttpServletRequest requisicao) {
         return Map.of("publicKey", servico.opcoesDeNovaPasskey(sessao(requisicao)));
@@ -387,7 +403,7 @@ public class AutenticacaoController {
         Tokens.Sessao s = sessao(requisicao);
         return new Eu(s.usuarioId(), s.pessoaId(), s.escopo(), utc(s.expiraEm()), utc(s.expiraAbsolutoEm()), s.empresaId(),
                 autorizacao.permissoesDoPedido(), autorizacao.ehAdminPlataforma(s.usuarioId()), termos.temPendencia(s.usuarioId()),
-                senhas.conta(s.usuarioId()));
+                senhas.faltaO2fa(s), senhas.conta(s.usuarioId()));
     }
 
     /** As empresas em que o usuario entra, com o cargo em cada uma. */

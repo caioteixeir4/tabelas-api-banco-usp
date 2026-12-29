@@ -26,4 +26,18 @@ class IpsTest {
         assertThat(Ips.grupo("exemplo.com")).isEqualTo("exemplo.com");  // nunca consulta DNS
         assertThat(Ips.grupo(null)).isNull();
     }
+
+    @Test
+    void aRedeEMaisLargaQueOGrupoESemEnderecoNaoAfirmaNada() {
+        assertThat(Ips.rede("203.0.113.5")).isEqualTo("203.0.0.0/16");
+        assertThat(Ips.rede("2001:db8:1:2::1")).isEqualTo("2001:db8:1::/48");
+        assertThat(Ips.mesmaRede("203.0.113.5", "203.0.7.9")).isTrue();
+        assertThat(Ips.mesmaRede("203.0.113.5", "203.1.113.5")).isFalse();
+        assertThat(Ips.mesmaRede("2001:db8:1:2::1", "2001:db8:1:ffff::9")).isTrue();
+        assertThat(Ips.mesmaRede("2001:db8:1:2::1", "2001:db8:2:2::1")).isFalse();
+        assertThat(Ips.mesmaRede("203.0.113.5", "2001:db8:1:2::1")).isFalse();
+        assertThat(Ips.mesmaRede("::ffff:203.0.113.5", "203.0.1.1")).isTrue();
+        assertThat(Ips.mesmaRede(null, null)).isFalse();
+        assertThat(Ips.mesmaRede("203.0.113.5", " ")).isFalse();
+    }
 }

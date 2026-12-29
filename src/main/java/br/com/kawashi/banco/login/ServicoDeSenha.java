@@ -128,8 +128,13 @@ public class ServicoDeSenha {
         if (!senhas.confere(senha, c.get().senhaHash())) {
             return falhouNaConta("SENHA", "SENHA_INVALIDA", usuarioId, ip, p);
         }
-        boolean confiavel = c.get().totpAtivo() && dispositivos.confiavel(dispositivo, usuarioId);
+        DispositivosConfiaveis.Situacao computador = c.get().totpAtivo() ? dispositivos.situacao(dispositivo, usuarioId, ip)
+                : DispositivosConfiaveis.Situacao.DESCONHECIDO;
+        boolean confiavel = computador == DispositivosConfiaveis.Situacao.CONFIAVEL;
         if (c.get().totpAtivo() && !confiavel) {
+            // Senha certa sem o codigo: se nao foi a pessoa, e o sinal de que a senha vazou. Fica na trilha.
+            log.registrar("AGUARDANDO_2FA", usuarioId, computador == DispositivosConfiaveis.Situacao.OUTRA_REDE
+                    ? "senha certa; computador de confianca vindo de outra rede" : "senha certa; computador sem confianca", ip, "API");
             return new SegundoFator(desafios.criar("SEGUNDO_FATOR", usuarioId, p), false);
         }
         return abrirSessao(usuarioId, c.get().totpAtivo(), ip, p, "SENHA", confiavel ? "senha; computador de confianca" : "senha", null);
@@ -519,6 +524,21 @@ public class ServicoDeSenha {
     public boolean precisaDe2fa(long usuarioId) {
         return autorizacao.ehAdminPlataforma(usuarioId)
                 || autorizacao.vinculosAtivos(usuarioId).stream().anyMatch(br.com.kawashi.banco.autorizacao.Autorizacao.Vinculo::administrador);
+    }
+
+    /**
+     * Sessao aberta com senha, de quem HOJE precisa do 2FA e ainda nao o tem: a pessoa virou
+     * administradora depois de entrar (trocaram o cargo dela, ou ela aceitou o convite de outra empresa).
+     * O login ja barra esse caso (escopo CONFIGURAR_2FA); aqui e para a sessao que ja estava aberta. Sessao
+     * de passkey nao entra nisso: ela ja tem dois fatores.
+     */
+    @Transactional(readOnly = true)
+    public boolean faltaO2fa(Tokens.Sessao sessao) {
+        if (sessao.passkeyId() != null) {
+            return false;
+        }
+        Usuarios.Credenciais c = usuarios.credenciais(sessao.usuarioId());
+        return c.senhaHash() != null && !c.totpAtivo() && precisaDe2fa(sessao.usuarioId());
     }
 
     // ---- apoio ---------------------------------------------------------------------------------

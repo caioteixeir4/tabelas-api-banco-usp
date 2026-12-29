@@ -82,8 +82,8 @@ public class Avisos {
     public String conviteDeVinculo(long usuarioId, String razaoSocialDaEmpresa, String perfil, String convidadoPor, String ip) {
         String email = usuarios.email(usuarioId);
         String texto = convidadoPor + ", da empresa \"" + razaoSocialDaEmpresa + "\", convidou você para trabalhar nela no sistema Kawashi, "
-                + "com o cargo " + perfil + ".\n\nNada muda na sua conta até você aceitar. Para aceitar ou recusar, entre no sistema com a "
-                + "sua passkey: o convite aparece logo depois de entrar. Ele vale por " + 7 + " dias.\n\n"
+                + "com o cargo " + perfil + ".\n\nNada muda na sua conta até você aceitar. Para aceitar ou recusar, entre no sistema "
+                + "como sempre: o convite aparece logo depois de entrar. Ele vale por " + 7 + " dias.\n\n"
                 + "Se você não conhece essa empresa, recuse o convite ou simplesmente ignore este e-mail.\n";
         correio.enviar(new Correio.Mensagem(email, "Convite para trabalhar em outra empresa no Kawashi", texto, "CONVITE_VINCULO"));
         log.registrar("EMAIL_ENVIADO", usuarioId, "CONVITE_VINCULO " + razaoSocialDaEmpresa, ip, SessaoAtual.quemNoLog());

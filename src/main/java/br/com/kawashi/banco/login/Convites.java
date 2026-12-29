@@ -6,9 +6,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 /**
- * Convites de uso unico. Como nao existe senha, uma conta nova nasce de um convite: um link com um
- * segredo aleatorio ("kwc_" + 32 bytes), valido por {@code CONVITE_HORAS}, em que a pessoa cadastra a
- * primeira passkey. O mesmo mecanismo serve para quem perdeu todos os aparelhos e os codigos de
+ * Convites de uso unico. Uma conta nova nasce de um convite: um link com um segredo aleatorio
+ * ("kwc_" + 32 bytes), valido por {@code CONVITE_HORAS}, em que a pessoa cria a senha ou cadastra a
+ * primeira passkey (ninguem mais chega a conhecer uma senha dela). O mesmo mecanismo serve para quem perdeu todos os aparelhos e os codigos de
  * recuperacao: o administrador gera um convite NOVA_PASSKEY.
  *
  * <p>No banco so fica o SHA-256 do segredo. O link leva o segredo no fragmento da URL ({@code #}),

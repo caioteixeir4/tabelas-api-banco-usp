@@ -1,6 +1,7 @@
 package br.com.kawashi.banco.login;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -270,7 +271,13 @@ class PasskeyApiTest {
     void usuarioDesligadoNaoEntra() throws Exception {
         String ip = ipNovo();
         Conta c = contaComPasskey(ip);
-        jdbc.update("UPDATE " + schemas.login("USUARIO") + " SET ATIVO = FALSE WHERE ID = ?", c.usuario().usuarioId());
+        String desligar = "UPDATE " + schemas.login("USUARIO") + " SET ATIVO = FALSE WHERE ID = ?";
+        // Ele e o unico administrador da empresa: o banco nao deixa ela ficar sem ninguem.
+        assertThatThrownBy(() -> jdbc.update(desligar, c.usuario().usuarioId())).hasMessageContaining("ORA-20103");
+        usuarios.naEmpresa(c.usuario().empresaId(), "ADMINISTRADOR");
+        jdbc.update(desligar, c.usuario().usuarioId());
+        assertThat(jdbc.queryForList("SELECT EVENTO FROM " + schemas.log("LOG_SEGURANCA") + " WHERE USUARIO_ID = ?", String.class,
+                c.usuario().usuarioId())).contains("CONTA_DESLIGADA");
         entrar(c.aparelho(), ip).andExpect(status().isUnauthorized());
         assertThat(ultimoMotivo(ip)).isEqualTo("USUARIO_INATIVO");
     }
@@ -349,6 +356,21 @@ class PasskeyApiTest {
         chamar(get("/api/auth/eu"), tokenDaSegunda, ip).andExpect(status().isOk());
         entrar(c.aparelho(), ip).andExpect(status().isUnauthorized());
         assertThat(ultimoMotivo(ip)).isEqualTo("CREDENCIAL_DESCONHECIDA");
+    }
+
+    /** Aparelho perdido: quem tem senha pode tirar ate a ultima passkey (continua tendo como entrar). */
+    @Test
+    void comSenhaRemoveAteAUnicaPasskey() throws Exception {
+        String ip = ipNovo();
+        Conta c = contaComPasskey(ip);
+        long unica = jdbc.queryForObject("SELECT ID FROM " + schemas.login("PASSKEY") + " WHERE CREDENCIAL_ID = ?", Long.class,
+                c.aparelho().credencialIdB64());
+        postar("/api/auth/senha", "{\"nova\":\"Cavalo-Bateria-Grampo-42\"}", c.token(), ip).andExpect(status().isNoContent());
+        chamar(delete("/api/auth/passkeys/" + unica), c.token(), ip).andExpect(status().isNoContent());
+        chamar(get("/api/auth/eu"), c.token(), ip).andExpect(status().isUnauthorized());
+        entrar(c.aparelho(), ip).andExpect(status().isUnauthorized());
+        postar("/api/auth/senha/login", "{\"identificador\":\"" + c.usuario().email() + "\",\"senha\":\"Cavalo-Bateria-Grampo-42\"}", null, ip)
+                .andExpect(status().isOk());
     }
 
     @Test

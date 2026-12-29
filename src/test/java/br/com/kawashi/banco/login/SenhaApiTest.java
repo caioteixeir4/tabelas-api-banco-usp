@@ -258,6 +258,121 @@ class SenhaApiTest {
     }
 
     @Test
+    void quemViraAdministradorComASessaoAbertaPrecisaAtivarO2faAntesDeUsarOPoder() throws Exception {
+        Conta c = contaComSenha("OPERADOR");
+        chamar(get("/api/empresas"), c.token()).andExpect(status().isOk());
+        jdbc.update("UPDATE " + schemas.login("USUARIO_EMPRESA") + " SET ATUALIZADO_POR = 'SCRIPT:TESTE', PERFIL_ID = (SELECT ID FROM "
+                + schemas.login("PERFIL") + " WHERE EMPRESA_ID = ? AND NOME = 'ADMINISTRADOR') WHERE USUARIO_ID = ?",
+                c.criado().empresaId(), c.usuarioId());
+
+        chamar(get("/api/usuarios"), c.token()).andExpect(status().isForbidden()).andExpect(jsonPath("$.title").value("Ative o 2FA"));
+        chamar(get("/api/auth/eu"), c.token()).andExpect(status().isOk()).andExpect(jsonPath("$.exige2fa").value(true));
+        // A mesma sessao ativa o 2FA e segue trabalhando.
+        ativar2fa(c);
+        chamar(get("/api/usuarios"), c.token()).andExpect(status().isOk()).andExpect(jsonPath("$[0].doisFatores").value(true))
+                .andExpect(jsonPath("$[0].temSenha").value(true));
+        chamar(get("/api/auth/eu"), c.token()).andExpect(jsonPath("$.exige2fa").value(false));
+    }
+
+    @Test
+    void computadorDeConfiancaSoValeNaRedeEmQueFoiMarcado() throws Exception {
+        Conta c = contaComSenha("OPERADOR");
+        String segredo = ativar2fa(c);
+        String dispositivo = JsonPath.read(corpo(segundoFator(desafioDoLogin(c), codigoNovo(c, segredo), true).andExpect(status().isOk())),
+                "$.dispositivo");
+        // O mesmo cookie, copiado para outra rede: a senha sozinha nao basta.
+        entrarComDispositivo("203.0.113.9", c.email(), dispositivo).andExpect(status().isOk())
+                .andExpect(jsonPath("$.segundoFator").value(true)).andExpect(jsonPath("$.token").doesNotExist());
+        assertThat(jdbc.queryForList("SELECT DETALHE FROM " + schemas.log("LOG_SEGURANCA") + " WHERE USUARIO_ID = ? AND EVENTO = 'AGUARDANDO_2FA'"
+                + " AND IP_ORIGEM = '203.0.113.9'", String.class, c.usuarioId())).singleElement().asString().contains("outra rede");
+        // Outro endereco da mesma rede (o provedor troca o final do IP): continua valendo.
+        entrarComDispositivo("192.0.250.250", c.email(), dispositivo).andExpect(status().isOk()).andExpect(jsonPath("$.token").exists());
+    }
+
+    @Test
+    void codigoDeRecuperacaoEsqueceOsComputadoresDeConfianca() throws Exception {
+        Conta c = contaComSenha("OPERADOR");
+        String segredo = ativar2fa(c);
+        String dispositivo = JsonPath.read(corpo(segundoFator(desafioDoLogin(c), codigoNovo(c, segredo), true).andExpect(status().isOk())),
+                "$.dispositivo");
+        List<String> codigos = JsonPath.read(corpo(chamar(post("/api/auth/codigos-de-recuperacao"), c.token()).andExpect(status().isOk())),
+                "$.codigos");
+        recuperar(c, codigos.get(0));
+        assertThat(eventos(c.usuarioId())).contains("DISPOSITIVO_REVOGADO");
+        entrarComDispositivo(ip, c.email(), dispositivo).andExpect(jsonPath("$.segundoFator").value(true));
+    }
+
+    @Test
+    void computadorDeConfiancaVencidoVoltaAPedirOCodigo() throws Exception {
+        Conta c = contaComSenha("OPERADOR");
+        ativar2fa(c);
+        // A API nem tem permissao para mexer no prazo: o computador ja nasce, aqui, com um prazo de 1 segundo.
+        String dispositivo = "kwd_" + "v".repeat(43);
+        jdbc.update("INSERT INTO " + schemas.sessao("DISPOSITIVO_CONFIAVEL") + " (USUARIO_ID, TOKEN_HASH, NOME, IP_ORIGEM, EXPIRA_EM)"
+                + " VALUES (?, ?, 'Teste', ?, SYS_EXTRACT_UTC(SYSTIMESTAMP) + INTERVAL '1' SECOND)", c.usuarioId(), Tokens.hash(dispositivo), ip);
+        entrarComDispositivo(ip, c.email(), dispositivo).andExpect(jsonPath("$.token").exists());
+        Thread.sleep(1100);
+        entrarComDispositivo(ip, c.email(), dispositivo).andExpect(jsonPath("$.segundoFator").value(true));
+    }
+
+    @Test
+    void aQuartaSessaoDerrubaAMaisAntiga() throws Exception {
+        Conta c = contaComSenha("OPERADOR");
+        String segunda = JsonPath.read(corpo(entrar(c.email(), SENHA).andExpect(status().isOk())), "$.token");
+        entrar(c.email(), SENHA).andExpect(status().isOk());
+        chamar(get("/api/auth/eu"), c.token()).andExpect(status().isOk());
+        entrar(c.email(), SENHA).andExpect(status().isOk());
+        chamar(get("/api/auth/eu"), c.token()).andExpect(status().isUnauthorized());
+        chamar(get("/api/auth/eu"), segunda).andExpect(status().isOk());
+        assertThat(eventos(c.usuarioId())).contains("SESSAO_ENCERRADA");
+    }
+
+    /** Usar renova a sessao, mas nunca alem do teto; no teto, ela acaba mesmo em uso. */
+    @Test
+    void usarRenovaASessaoSoAteOTeto() throws Exception {
+        Conta c = contaComSenha("OPERADOR");
+        String doToken = " WHERE TOKEN_HASH = '" + Tokens.hash(c.token()) + "'";
+        String tabela = schemas.sessao("TOKEN");
+        String minutosQueRestam = "SELECT ROUND((CAST(EXPIRA_EM AS DATE) - CAST(SYS_EXTRACT_UTC(SYSTIMESTAMP) AS DATE)) * 1440) FROM " + tabela + doToken;
+        jdbc.update("UPDATE " + tabela + " SET ULTIMO_USO_EM = SYS_EXTRACT_UTC(SYSTIMESTAMP) - INTERVAL '5' MINUTE,"
+                + " EXPIRA_EM = SYS_EXTRACT_UTC(SYSTIMESTAMP) + INTERVAL '2' MINUTE" + doToken);
+        chamar(get("/api/auth/eu"), c.token()).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject(minutosQueRestam, Integer.class)).isBetween(14, 15);
+
+        jdbc.update("UPDATE " + tabela + " SET ULTIMO_USO_EM = SYS_EXTRACT_UTC(SYSTIMESTAMP) - INTERVAL '5' MINUTE,"
+                + " EXPIRA_ABSOLUTO_EM = SYS_EXTRACT_UTC(SYSTIMESTAMP) + INTERVAL '4' MINUTE,"
+                + " EXPIRA_EM = SYS_EXTRACT_UTC(SYSTIMESTAMP) + INTERVAL '2' MINUTE" + doToken);
+        chamar(get("/api/auth/eu"), c.token()).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject(minutosQueRestam, Integer.class)).isBetween(3, 4);
+    }
+
+    @Test
+    void atividadeMostraSoOsEventosDaPropriaConta() throws Exception {
+        Conta c = contaComSenha("OPERADOR");
+        Conta outra = contaComSenha("OPERADOR");
+        entrar(c.email(), "Errada-Errada-Errada-1").andExpect(status().isUnauthorized());
+        ativar2fa(outra);
+        String r = corpo(chamar(get("/api/auth/atividade"), c.token()).andExpect(status().isOk()));
+        List<String> eventos = JsonPath.read(r, "$[*].evento");
+        assertThat(eventos).contains("LOGIN", "SENHA_ALTERADA", "CONVITE_USADO", "TENTATIVA_RECUSADA")
+                .doesNotContain("TOTP_ATIVADO", "EMAIL_ENVIADO");
+        assertThat(JsonPath.<List<String>>read(r, "$[?(@.evento=='TENTATIVA_RECUSADA')].ip")).containsExactly(ip);
+        // Nada interno (id de outro registro, quem fez, hash) sai na resposta.
+        assertThat(JsonPath.<java.util.Map<String, Object>>read(r, "$[0]")).containsOnlyKeys("evento", "metodo", "ip", "dataHora");
+        chamar(get("/api/auth/atividade"), null).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void esqueciDemoraOMesmoExistaAContaOuNao() throws Exception {
+        Conta c = contaComSenha("OPERADOR");
+        for (String quem : List.of(c.email(), "ninguem@teste.kawashi.invalid")) {
+            long inicio = System.nanoTime();
+            postar("/api/auth/senha/esqueci", "{\"identificador\":\"" + quem + "\"}", null).andExpect(status().isNoContent());
+            assertThat((System.nanoTime() - inicio) / 1_000_000).as(quem).isGreaterThanOrEqualTo(AutenticacaoController.ESQUECI_MILISSEGUNDOS);
+        }
+    }
+
+    @Test
     void quemNaoEAdministradorDesligaO2faComUmCodigoAtual() throws Exception {
         Conta c = contaComSenha("OPERADOR");
         String segredo = ativar2fa(c);
@@ -448,6 +563,13 @@ class SenhaApiTest {
     private ResultActions entrarDe(String deIp, String identificador, String senha) throws Exception {
         MockHttpServletRequestBuilder pedido = post("/api/auth/senha/login").contentType(MediaType.APPLICATION_JSON)
                 .content(("{\"identificador\":\"" + identificador + "\",\"senha\":\"" + senha + "\"}").getBytes(StandardCharsets.UTF_8));
+        Api.doBff(pedido, deIp);
+        return mvc.perform(pedido);
+    }
+
+    private ResultActions entrarComDispositivo(String deIp, String identificador, String dispositivo) throws Exception {
+        MockHttpServletRequestBuilder pedido = post("/api/auth/senha/login").header(DispositivosConfiaveis.CABECALHO, dispositivo)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"identificador\":\"" + identificador + "\",\"senha\":\"" + SENHA + "\"}");
         Api.doBff(pedido, deIp);
         return mvc.perform(pedido);
     }

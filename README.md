@@ -436,4 +436,4 @@ depois disso, gere um convite novo (`criar-usuario.ps1 -UsuarioId 108`) e o rote
 O conteúdo inicial saiu do `regras-banco-usp` na separação entre regras e tabelas. A versão
 completa de antes da separação está na tag `dominio-completo-pre-separacao` (commit `cadb773`)
 daquele repositório. O primeiro modelo de tabelas e sua API estão no histórico do git deste
-repositório, até o commit `49913a6`.
+repositório, até o commit `3fcb2d3`.

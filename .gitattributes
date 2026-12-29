@@ -1,0 +1,2 @@
+# Scripts sempre com LF: alguns mandam texto para o bash do container, e o CR do Windows quebra o comando la.
+*.ps1 text eol=lf

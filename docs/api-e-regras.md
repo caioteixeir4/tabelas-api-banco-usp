@@ -77,7 +77,7 @@ flowchart TB
 
 | Recurso | Endpoints |
 |---|---|
-| Login (senha e passkey) | sem token: `POST /api/auth/senha/login`, `POST /api/auth/senha/segundo-fator`, `POST /api/auth/senha/esqueci`, `POST /api/auth/senha/redefinir`, `POST /api/auth/passkey/login/opcoes`, `POST /api/auth/passkey/login`, `POST /api/auth/convite/opcoes`, `POST /api/auth/convite`, `POST /api/auth/convite/senha`, `POST /api/auth/recuperacao`. Com token: `GET /api/auth/eu`, `POST /api/auth/senha`, `POST /api/auth/confirmar/senha`, `POST /api/auth/2fa/iniciar`, `POST /api/auth/2fa/ativar`, `POST /api/auth/2fa/desativar`, `POST /api/auth/2fa/perdi`, `PUT /api/auth/identificadores`, `GET /api/auth/dispositivos`, `DELETE /api/auth/dispositivos/{id}`, `GET /api/auth/empresas`, `POST /api/auth/empresa`, `GET/POST /api/auth/passkeys`, `POST /api/auth/passkeys/opcoes`, `DELETE /api/auth/passkeys/{id}`, `POST /api/auth/codigos-de-recuperacao`, `POST /api/auth/logout`, `POST /api/auth/sair-de-todos`, `GET /api/auth/termos`, `POST /api/auth/termos/aceite`, `POST /api/auth/confirmar/opcoes`, `POST /api/auth/confirmar`, `GET /api/auth/convites-de-vinculo`, `POST /api/auth/convites-de-vinculo/{id}/aceitar`, `POST /api/auth/convites-de-vinculo/{id}/recusar` |
+| Login (senha e passkey) | sem token: `POST /api/auth/senha/login`, `POST /api/auth/senha/segundo-fator`, `POST /api/auth/senha/esqueci`, `POST /api/auth/senha/redefinir`, `POST /api/auth/passkey/login/opcoes`, `POST /api/auth/passkey/login`, `POST /api/auth/convite/opcoes`, `POST /api/auth/convite`, `POST /api/auth/convite/senha`, `POST /api/auth/recuperacao`. Com token: `GET /api/auth/eu`, `POST /api/auth/senha`, `POST /api/auth/confirmar/senha`, `POST /api/auth/2fa/iniciar`, `POST /api/auth/2fa/ativar`, `POST /api/auth/2fa/desativar`, `POST /api/auth/2fa/perdi`, `PUT /api/auth/identificadores`, `GET /api/auth/dispositivos`, `DELETE /api/auth/dispositivos/{id}`, `GET /api/auth/atividade`, `GET /api/auth/empresas`, `POST /api/auth/empresa`, `GET/POST /api/auth/passkeys`, `POST /api/auth/passkeys/opcoes`, `DELETE /api/auth/passkeys/{id}`, `POST /api/auth/codigos-de-recuperacao`, `POST /api/auth/logout`, `POST /api/auth/sair-de-todos`, `GET /api/auth/termos`, `POST /api/auth/termos/aceite`, `POST /api/auth/confirmar/opcoes`, `POST /api/auth/confirmar`, `GET /api/auth/convites-de-vinculo`, `POST /api/auth/convites-de-vinculo/{id}/aceitar`, `POST /api/auth/convites-de-vinculo/{id}/recusar` |
 | Empresa (a da sessão) | `GET /api/empresas` (só a da sessão; filtros `cnpj`, `razaoSocial`, `ativa`), `GET/PUT /api/empresas/{id}` |
 | Plataforma | `GET/POST /api/plataforma/empresas`, `POST /api/plataforma/empresas/{id}/inativar`, `.../reativar`, `DELETE /api/plataforma/empresas/{id}` |
 | Usuários e perfis (administrador) | `GET/POST /api/usuarios`, `POST/GET /api/usuarios/convites-de-vinculo`, `POST /api/usuarios/convites-de-vinculo/{id}/cancelar`, `PUT /api/usuarios/{id}/perfil`, `POST /api/usuarios/{id}/desativar`, `.../reativar`, `.../convite`, `GET /api/usuarios/historico`, `GET/POST /api/perfis`, `PUT /api/perfis/{id}/permissoes`, `GET /api/permissoes` |
@@ -264,8 +264,9 @@ sequenceDiagram
 | `GET /api/auth/eu` | `200` `{ usuarioId, pessoaId, escopo, expiraEm, expiraAbsolutoEm, conta }`; `conta` = `{ temSenha, doisFatores, precisaDe2fa, nomeUsuario, celular, loginPorCelular }`, com o celular mascarado (`+55 •••••••4321`) |
 | `GET /api/auth/passkeys` | `200` lista `{ id, nome, criadaEm, ultimoUsoEm, sincronizada }` (horas em UTC com `Z`; nada da chave) |
 | `POST /api/auth/passkeys/opcoes` e `POST /api/auth/passkeys` `{ "nome", "credencial" }` | `201` `{ id, nome }`. Aparelho já cadastrado, resposta que não confere ou limite de 10 passkeys: `422` |
-| `DELETE /api/auth/passkeys/{id}` | `204`, e as sessões abertas com essa passkey caem. A última passkey não pode ser removida (`422`); passkey de outra pessoa: `404` |
+| `DELETE /api/auth/passkeys/{id}` | `204`, e as sessões abertas com essa passkey caem. A última passkey só pode ser removida se a conta tem senha (senão `422`: a pessoa ficaria sem como entrar); passkey de outra pessoa: `404` |
 | `POST /api/auth/codigos-de-recuperacao` | `200` `{ "codigos": [...] }`: 10 novos; os anteriores deixam de valer |
+| `GET /api/auth/atividade` | `200`: os últimos 50 acontecimentos da própria conta `{ evento, metodo, ip, dataHora }`, do `LOG_SEGURANCA` e das tentativas recusadas da `TENTATIVA_LOGIN` (evento `TENTATIVA_RECUSADA`, sem o motivo). É como o dono percebe um acesso que não foi dele |
 | `POST /api/auth/logout` | `204`: este token para de valer na hora |
 | `POST /api/auth/sair-de-todos` | `204`: todas as sessões do usuário caem |
 | quarta sessão do mesmo usuário | a mais antiga cai (dois logins ao mesmo tempo contam um depois do outro: a linha do usuário fica travada até o fim da emissão) |
@@ -324,7 +325,7 @@ resto dá `403` "Ative o 2FA". Ao ativar, a API emite um token `COMPLETO` novo e
 |---|---|
 | `POST /api/auth/senha/login` `{ "identificador", "senha" }` | `200` com o token (como o da passkey); ou, se a conta tem 2FA e o computador não é de confiança, `200` `{ "segundoFator": true, "desafio" }`. Recusa: `401`, sempre a mesma |
 | `POST /api/auth/senha/segundo-fator` `{ "desafio", "codigo", "confiar", "nomeDoComputador" }` | `200` com o token (e `dispositivo`, o segredo do computador de confiança, se `confiar`). Código errado: `422` com um desafio **novo** (tenta de novo sem redigitar a senha), até os limites da conta e do IP. Desafio inválido ou vencido: `401` |
-| `POST /api/auth/senha/esqueci` `{ "identificador" }` | `204`, sempre (exista a conta ou não) |
+| `POST /api/auth/senha/esqueci` `{ "identificador" }` | `204`, sempre (exista a conta ou não), e nunca antes de 400 ms: criar o link demora mais que não achar a conta, e a diferença de tempo contaria quem tem conta |
 | `POST /api/auth/senha/redefinir` `{ "convite", "senha", "codigo" }` | `204`. Link inválido, usado ou vencido: `401`. Conta com 2FA sem o código, ou com o código errado: `422` `{ "precisaCodigo": true }` |
 | `POST /api/auth/convite/senha` `{ "convite", "senha" }` | `200` com o token e os `codigosDeRecuperacao`, como o convite com passkey (vale para convite `CADASTRO` ou `NOVA_PASSKEY`). Administrador sem 2FA recebe o escopo `CONFIGURAR_2FA` |
 | `POST /api/auth/senha` `{ "atual", "nova" }` | `204`: cria ou troca a senha (ver abaixo). Senha atual errada: `422` |
@@ -352,7 +353,10 @@ passos.
 dias". A API gera um segredo `kwd_` + 32 bytes aleatórios e guarda só o SHA-256 em
 `_SESSAO.DISPOSITIVO_CONFIAVEL`, que vale `DISPOSITIVO_CONFIAVEL_DIAS` (30). O BFF guarda o segredo num
 cookie `HttpOnly` e o manda à API no cabeçalho `X-Kawashi-Dispositivo`; ele só dispensa o código do
-2FA, e só para a mesma conta (a senha continua sendo pedida). Todos os computadores de confiança caem
+2FA, e só para a mesma conta (a senha continua sendo pedida). **Vale só na rede em que foi marcado**: o
+IP precisa estar no mesmo `/16` (IPv4) ou `/48` (IPv6) de `IP_ORIGEM`; fora dela, a API pede o código,
+como a um computador desconhecido. A faixa é larga de propósito: o endereço de casa muda dentro do
+mesmo provedor, e não deve incomodar quem é legítimo. Todos os computadores de confiança caem
 de uma vez quando a senha é trocada ou redefinida, quando o 2FA é desligado e em "sair de todos os
 aparelhos".
 
@@ -471,8 +475,8 @@ fazem e cria perfis novos; as permissões exclusivas não vão para eles.
 |---|---|---|
 | `GET /api/auth/empresas` | logado | as empresas em que entra, com o cargo em cada uma |
 | `POST /api/auth/empresa` `{ "empresaId" }` | logado | `200` com um token **novo** preso à empresa (o anterior cai). Sem vínculo: `404` |
-| `GET /api/auth/eu` | logado | também `empresaId`, `permissoes` (na empresa da sessão), `adminPlataforma` e `termosPendentes` |
-| `GET /api/usuarios` | administrador | o painel (`V_USUARIO_ACESSOS`): nome, cargo, perfil, situação, passkeys, último login |
+| `GET /api/auth/eu` | logado | também `empresaId`, `permissoes` (na empresa da sessão), `adminPlataforma`, `termosPendentes` e `exige2fa` (a sessão entrou com senha e ganhou poder de administrador depois: até ativar o 2FA, as rotas de negócio dão `403`) |
+| `GET /api/usuarios` | administrador | o painel (`V_USUARIO_ACESSOS`): nome, `pessoaId`, cargo, perfil, situação, passkeys, `temSenha`, `doisFatores`, último login |
 | `POST /api/usuarios` `{ "pessoaId", "email", "perfilId" }` | administrador, confirmado | `202` `{ enviadoPara }`: o convite foi para o e-mail. A resposta é a MESMA se o e-mail já tem conta (aí nada é criado e o dono do e-mail é avisado). Pessoa ou perfil de outra empresa: `404`; pessoa que já tem usuário: `409` |
 | `PUT /api/usuarios/{id}/perfil` `{ "perfilId" }` | administrador, confirmado | `204`. Último administrador: `422` |
 | `POST /api/usuarios/{id}/desativar`, `/reativar` | administrador (reativar: confirmado) | `204`; desativar derruba as sessões dele nesta empresa. Último administrador: `422` |
@@ -506,7 +510,7 @@ sequenceDiagram
     Note over P,G: só o administrador novo tem o convite e cria a passkey
     G->>A: POST /api/usuarios (pessoa da empresa, perfil OPERADOR)
     A->>D: USUARIO, vínculo com ATUALIZADO_POR = USUARIO:<id>
-    A-->>G: 202 com "enviado para"; o convite vai ao e-mail do funcionário
+    A-->>G: 202 com "enviado para", e o convite vai ao e-mail do funcionário
     G->>A: PUT /api/usuarios/{id}/perfil (CONSULTA)
     A->>D: UPDATE do vínculo
     D->>D: gatilho grava PERFIL_TROCADO (OPERADOR para CONSULTA, por USUARIO:<id>)
@@ -657,7 +661,8 @@ O que o sistema manda vai sempre para o e-mail da PRÓPRIA conta (`email/Avisos`
 | "Sem conta" | uma empresa quis dar acesso a um e-mail que não tem conta: o dono do e-mail fica sabendo. A resposta à empresa é a mesma de um envio normal |
 
 - **Só depois do commit:** dentro de uma transação, o envio espera o commit (`CorreioSmtp`); um convite
-  desfeito nunca chega a ninguém. Se o servidor de e-mail falhar, o convite existe, mas não chega: fica
+  desfeito nunca chega a ninguém. Sai em outra thread, por uma fila de até 1000 mensagens: um servidor de
+  e-mail lento não segura a resposta. Ao encerrar, a API espera até 10 segundos pela fila. Se o servidor de e-mail falhar, o convite existe, mas não chega: fica
   no log da aplicação (sem endereço nem texto), e o administrador pede outro.
 - **E-mail confirmado:** usar um convite que chegou por e-mail grava `USUARIO.EMAIL_CONFIRMADO_EM` (gatilho
   do banco). O convite entregue pela equipe (`criar-usuario.ps1`, Vault) não confirma.
@@ -736,6 +741,11 @@ computador.
 
 ## Limitações conhecidas
 
+- **Um celular ou nome de usuário que já é de outra conta responde `409`**: quem está logado consegue
+  descobrir que aquele celular tem conta aqui (não de quem é).
+- **`TENTATIVA_LOGIN` e `LOG_ACESSO` não são encadeados por hash.** A API não os altera, mas quem é DBA
+  conseguiria sem deixar marca. Os três logs que decidem uma auditoria (alteração, segurança e
+  permissão) são.
 - **`@Size` conta unidades UTF-16**, não pontos de código: um emoji vale 2. É o lado seguro.
 - **Perdeu o app autenticador, os códigos de recuperação e a passkey:** o administrador da empresa (ou a
   equipe da plataforma) manda um convite novo; aceito com senha, ele abre uma sessão e entrega códigos

@@ -5,10 +5,10 @@
   na tela.
 
 .DESCRIPTION
-  O login e so por passkey (ver docs/api-e-regras.md, "Login"). A conta nasce com um convite de
-  uso unico, valido por CONVITE_HORAS (24 h): no link, a pessoa cadastra a passkey do aparelho dela
-  e recebe os codigos de recuperacao. Enquanto nao existe a autorizacao (etapa 4), nao ha endpoint
-  para criar usuario; este script e o caminho.
+  Entra-se com senha (e 2FA) ou com passkey (ver docs/api-e-regras.md, "Login"). A conta nasce com um convite de
+  uso unico, valido por CONVITE_HORAS (24 h): no link, a pessoa cria uma senha ou cadastra a
+  passkey e recebe os codigos de recuperacao. No dia a dia quem cria usuario e o administrador da
+  empresa, pelo site; este script fica para a primeira conta e para emergencias.
 
   O que ele faz:
     1. confere que o Vault esta no ar (o link precisa ir para algum lugar);

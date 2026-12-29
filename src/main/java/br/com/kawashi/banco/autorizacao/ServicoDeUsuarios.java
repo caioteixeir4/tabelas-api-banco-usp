@@ -134,8 +134,8 @@ public class ServicoDeUsuarios {
 
     /**
      * Convite novo para quem perdeu as passkeys e os codigos. Quem usa o convite cadastra uma
-     * passkey NA CONTA do usuario, e o segredo volta para o administrador que pediu: entao so vale
-     * para conta que e SO desta empresa. Por isso:
+     * passkey ou cria uma senha NA CONTA do usuario, que e a mesma em todas as empresas dele: entao so
+     * vale para conta que e SO desta empresa. Por isso:
      * <ul>
      *   <li>a pessoa do usuario e desta empresa, com vinculo ATIVO nela;</li>
      *   <li>nenhum vinculo (ativo ou nao) com outra empresa: senao o administrador daqui entraria

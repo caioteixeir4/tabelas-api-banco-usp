@@ -17,7 +17,8 @@
   (BFF_SEGREDO, lido do .env da API e nunca mostrado) e um IP de navegador. Confere tambem que, sem
   o segredo, a API recusa tudo (403).
 
-  Toda a /api exige login, e o login e so por passkey. O roteiro usa uma CONTA DE TESTE com uma
+  Toda a /api exige login. O roteiro entra pela passkey (a entrada com senha e 2FA e exercitada pelo
+  avaliar-cenarios.ps1) e usa uma CONTA DE TESTE com uma
   passkey de SOFTWARE (scripts/passkey-de-software.ps1), guardada no Vault em
   kawashi-secrets/smoke-passkey/<AMBIENTE>/<usuario>:
     - na primeira vez, crie a conta com criar-usuario.ps1 (de uma pessoa so para testes) e rode o

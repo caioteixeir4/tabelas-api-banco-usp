@@ -21,7 +21,7 @@ recebe uma permissão diferente, e é isso que limita o estrago se a API ou uma 
 |---|---|---|---|
 | `KAWASHI_ENV_<AMB>` | cadastros | `EMPRESA`, `FILIAL`, `PESSOA`, `CONTATO`, `ENDERECO` | ler e gravar linhas; não cria, altera nem apaga tabela |
 | `KAWASHI_ENV_<AMB>_LOGIN` | o que é permanente do usuário e a autorização | `USUARIO`, `PASSKEY`, `CONVITE`, `CODIGO_RECUPERACAO`, `PARAMETRO_SEGURANCA`, `ADMIN_PLATAFORMA`, `PERMISSAO`, `PERFIL`, `PERFIL_PERMISSAO`, `USUARIO_EMPRESA`, `CONVITE_VINCULO`, `TERMO`, `ACEITE_TERMO` | ler, criar e alterar (parâmetros, permissões, termos e administradores da plataforma: só ler; perfil e aceite: só ler e criar; do usuário, só mudam `ATIVO` e as colunas da senha, do 2FA e dos identificadores, nunca o `HANDLE` nem o e-mail). Nenhum `DELETE` |
-| `KAWASHI_ENV_<AMB>_SESSAO` | o que expira | `TOKEN`, `DESAFIO`, `BLOQUEIO_IP`, `DISPOSITIVO_CONFIAVEL` | ler, criar e alterar (do computador de confiança, só o último uso e a revogação); quem apaga o vencido é um job do banco (ainda não o computador de confiança) |
+| `KAWASHI_ENV_<AMB>_SESSAO` | o que expira | `TOKEN`, `DESAFIO`, `BLOQUEIO_IP`, `DISPOSITIVO_CONFIAVEL` | ler, criar e alterar (do computador de confiança, só o último uso e a revogação); quem apaga o vencido é um job do banco |
 | `KAWASHI_ENV_<AMB>_LOG` | histórico | `LOG_ALTERACAO`, `LOG_ACESSO`, `LOG_SEGURANCA`, `TENTATIVA_LOGIN`, `LOG_PERMISSAO` | **só inserir e ler** (`LOG_PERMISSAO`: só ler; quem grava são os gatilhos) |
 
 `<AMB>` é o ambiente (`TESTE_DEV`, `DEV`, `INFRA`, `HOMOLOG`, `PROD`...). Os schemas são criados pelo
@@ -184,8 +184,9 @@ Tudo aqui tem data de validade obrigatória. Quem apaga o vencido é um job do b
   `IP_ORIGEM`, `CRIADO_EM`, `EXPIRA_EM`, `ULTIMO_USO_EM` e `REVOGADO_EM`. O gatilho
   `DISPOSITIVO_CONFIAVEL_TRG` impede, até para o DBA, trocar o dono, o segredo, a origem, a criação ou
   o prazo, e desrevogar (`ORA-20115`); confiar e revogar vão sozinhos para o `LOG_SEGURANCA`. A API não
-  apaga: só grava o último uso e a revogação. (O job de limpeza ainda não apaga os vencidos desta
-  tabela.)
+  apaga: só grava o último uso e a revogação; o job de limpeza tira o vencido há mais de 7 dias. A
+  `IP_ORIGEM` não é só registro: fora da rede dela (`/16` no IPv4, `/48` no IPv6), a confiança não vale e o
+  código é pedido.
 
 ## Logs (schema `LOG`)
 
@@ -319,7 +320,7 @@ mostra que ela precisa (2FA, bloqueio por conta, hash lento). As colunas e a tab
 | 2FA | app autenticador (TOTP, RFC 6238), opcional, recomendado no site; **obrigatório para administrador** que entra com senha | Administrador sem 2FA recebe uma sessão `CONFIGURAR_2FA`, que só ativa o 2FA. A passkey já é dois fatores, então quem entra com ela não é obrigado. |
 | Segredo do 2FA | 20 bytes aleatórios, cifrado pela API (AES-GCM) como os dados pessoais | Quem lê a tabela não gera códigos. O QR code é gerado na API (ZXing) e desenhado pelo site em SVG: o segredo não passa por serviço de imagem de fora. |
 | Código repetido | `TOTP_ULTIMO_PASSO`, gravado com `UPDATE` condicional | O mesmo código nunca vale duas vezes, nem com dois pedidos ao mesmo tempo. O relógio é o do banco. |
-| Computador de confiança | `DISPOSITIVO_CONFIAVEL`, 30 dias, só o SHA-256 do segredo `kwd_`; o segredo num cookie `HttpOnly` do BFF | Para não pedir o código a cada login no computador de sempre. Dispensa só o código, e só para a mesma conta. Cai tudo ao trocar a senha, desligar o 2FA ou "sair de todos os aparelhos". |
+| Computador de confiança | `DISPOSITIVO_CONFIAVEL`, 30 dias, só o SHA-256 do segredo `kwd_`; o segredo num cookie `HttpOnly` do BFF | Para não pedir o código a cada login no computador de sempre. Dispensa só o código, só para a mesma conta e só na mesma rede em que foi marcado (`/16` no IPv4, `/48` no IPv6): um cookie roubado e usado de outro lugar volta a pedir o código. Cai tudo ao trocar a senha, desligar o 2FA ou "sair de todos os aparelhos". |
 | Esqueci minha senha | convite `REDEFINIR_SENHA` (60 min, no máximo um por minuto), só para conta que já tem senha; com 2FA, pede o código | Numa conta só com passkey, o e-mail viraria um jeito de contornar a passkey. Redefinir derruba todas as sessões e os computadores de confiança. O link não cadastra passkey nem aceita convite. |
 | Perdeu o app autenticador | desliga o 2FA com um código de recuperação (`POST /api/auth/2fa/perdi`) | Sem isso, quem não tem passkey ficava trancado para fora. O código de recuperação já permitia cadastrar uma passkey, que entra sem o app: não é uma porta nova. O administrador tem de ativar o 2FA de novo ao entrar. |
 | Trocar a senha | pede a atual (ou confirmação recente, para quem só tinha passkey) | Uma sessão roubada não troca a senha. As outras sessões caem e o dono é avisado. |

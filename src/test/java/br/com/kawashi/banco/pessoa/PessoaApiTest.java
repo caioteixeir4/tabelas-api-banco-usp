@@ -143,7 +143,7 @@ class PessoaApiTest {
         api.socio(empresaId, "60");
         api.post(pessoas, Api.pessoaJson("SOCIO", GeradorDeDocumentos.cpf(), "40.01", null))
                 .andExpect(status().isUnprocessableEntity())
-                .andExpect(jsonPath("$.detail").value(containsString("40.00%")));
+                .andExpect(jsonPath("$.detail").value(containsString("40,00%")));
         long segundo = api.socio(empresaId, "40");
         // quem nao e socio nao entra na soma
         api.pessoa(empresaId, "CLIENTE");

@@ -58,6 +58,11 @@ schemas protegidos e o Vault montados pelo `regras-banco-usp`. O que liga cada p
   validações de CNPJ/CPF/UF, regras de negócio e erros no formato RFC 9457.
 - **Logs da aplicação** num schema separado (`KAWASHI_ENV_<AMBIENTE>_LOG`), em que a API só insere:
   quem mudou qual registro, encadeado por hash, e cada chamada à API.
+- **Confiança que depende da rede:** o computador marcado como de confiança só dispensa o código na mesma
+  rede em que foi marcado; de outro lugar, a API pede o código. E cada um vê a **atividade da própria
+  conta** (entradas, recusas, trocas, com IP e hora).
+- **Avaliação por cenários** (desde 29/12/2026): 28 situações de acesso legítimo e indevido, com o
+  resultado e a trilha de auditoria como evidência, em [`docs/avaliacao.md`](docs/avaliacao.md).
 - **Login por passkey** (desde 20/11/2026): a conta nasce de um convite de uso único, a pessoa
   cadastra a passkey do aparelho (digital, rosto ou PIN) ou cria uma senha, e recebe 10 códigos de
   recuperação. Token opaco (15 min renovados com o uso, teto de 8 h, até 3 sessões), bloqueio por IP,
@@ -121,17 +126,16 @@ schemas protegidos e o Vault montados pelo `regras-banco-usp`. O que liga cada p
 
 Documentação:
 
+- [`docs/diagramas.md`](docs/diagramas.md): **comece por aqui.** O sistema inteiro em 12 diagramas:
+  contexto, contêineres, login por risco, vida da sessão, trilha de auditoria, ameaças e controles.
+- [`docs/avaliacao.md`](docs/avaliacao.md): como a arquitetura é avaliada, o que do projeto de pesquisa
+  está em cada lugar do código, as diferenças e os limites. O último resultado está em
+  [`docs/avaliacao/resultado.md`](docs/avaliacao/resultado.md).
 - [`docs/modelo-de-dados.md`](docs/modelo-de-dados.md): as tabelas, os schemas e o porquê de cada
   decisão.
 - [`docs/diagrama-tabelas.html`](docs/diagrama-tabelas.html): o diagrama, campo a campo (abrir no
   navegador).
 - [`docs/api-e-regras.md`](docs/api-e-regras.md): endpoints, regras, logs, concorrência.
-
-## O que vem a seguir
-
-Ainda não implementado:
-
-1. Os itens listados em "Pendências".
 
 ## Rodando
 
@@ -144,7 +148,7 @@ pelo Maven, como abaixo.
 
 **Pelo Maven:**
 
-Pré-requisitos: JDK 21 ou superior (testado com o 24), Maven 3.9 e o banco do `regras-banco-usp`
+Pré-requisitos: JDK 24, Maven 3.9 e o banco do `regras-banco-usp`
 no ar (`docker compose up -d` dentro de `infra/`).
 
 1. **Crie as duas contas da API** no repositório de regras. As duas entram no Oracle por proxy e
@@ -278,7 +282,7 @@ proxy) e chamam os endpoints por MockMvc. Cada teste roda numa transação que �
 então não sobra dado no banco e os testes não interferem entre si. Os documentos usados são
 CNPJ/CPF válidos e aleatórios (`GeradorDeDocumentos`), nunca reais.
 
-A suíte tem **214 testes** (última execução de `mvn clean package`, 28/12/2026, todos passando). Toda
+A suíte tem **227 testes** (última execução completa, 29/12/2026, todos passando). Toda
 chamada à API nos testes finge vir do BFF (`testes/Api` manda o segredo de teste e um IP de navegador)
 e vai com token: `testes/UsuarioDeTeste` cria a empresa, os perfis, o usuário e o vínculo de
 ADMINISTRADOR (dentro da transação do teste, que é desfeita) e emite o token preso à empresa. Cada
@@ -291,14 +295,14 @@ e os testes foram reescritos mais densos, vários casos por teste.
 | Grupo | Testes |
 |---|---|
 | `EmpresaEFilialApiTest` (a plataforma cria a empresa com o primeiro administrador e não enxerga os dados; inativada, a sessão de quem estava nela cai; administrador de empresa não usa as rotas da plataforma; cada sessão só vê a sua empresa; filiais) | 12 |
-| `AutorizacaoApiTest` (nenhuma rota sem regra; cadastros de outra empresa dão 404 em todas as rotas; CONSULTA só lê, OPERADOR não revela nem mexe em usuários; sem empresa só dá para escolher; troca de cargo vale na hora e fica no log com de/para e quem; a empresa nunca fica sem administrador; desativar tira o acesso, inclusive por outro caminho; perfis editáveis menos o ADMINISTRADOR e as permissões exclusivas) | 13 |
+| `AutorizacaoApiTest` (nenhuma rota sem regra; cadastros de outra empresa dão 404 em todas as rotas; CONSULTA só lê, OPERADOR não revela nem mexe em usuários; sem empresa só dá para escolher; troca de cargo vale na hora e fica no log com de/para e quem; a empresa nunca fica sem administrador; desativar tira o acesso, inclusive por outro caminho; perfis editáveis menos o ADMINISTRADOR e as permissões exclusivas) | 15 |
 | `PessoaApiTest` (tipos, natureza e documento, participação, soma dos sócios) | 15 |
 | `ContatoEEnderecoApiTest` (as mesmas regras com dono filial e dono pessoa) | 12 |
 | `LogDaAplicacaoTest` (rastro de cada mudança, encadeamento, o que a API não consegue fazer no log) | 7 |
 | `ServidorRealTest` (porta real: 12 pedidos simultâneos contra as travas e contra o log, corpo fragmentado) | 8 |
 | `DocumentosTest` (CNPJ, CPF, UF, sem banco) | 31 |
 | `ConexaoProxyTest` (as duas contas de banco; a de execução não cria, altera nem apaga tabela) | 6 |
-| `PasskeyApiTest` (com a sessão do banco forçada em −05:00: convite, entrar, desafio de uso único e desafio vencido, token vencido, origem e domínio conferidos, verificação da pessoa exigida, clone com a mesma credencial, contador que volta, código de recuperação só para cadastrar passkey, remoção derruba as sessões da passkey, sair, bloqueio por IP, a exigência do BFF) | 28 |
+| `PasskeyApiTest` (com a sessão do banco forçada em −05:00: convite, entrar, desafio de uso único e desafio vencido, token vencido, origem e domínio conferidos, verificação da pessoa exigida, clone com a mesma credencial, contador que volta, código de recuperação só para cadastrar passkey, remoção derruba as sessões da passkey, sair, bloqueio por IP, a exigência do BFF) | 29 |
 | `ConexaoCifradaTest` (o banco exige cifra: a conexão normal funciona, um cliente que recusa cifrar é barrado com `ORA-12660`) | 3 |
 | `HttpsObrigatorioTest` (HTTP puro recusado, cabeçalhos de segurança) | 4 |
 | `TratadorDeErrosTest` | 2 |
@@ -308,11 +312,12 @@ e os testes foram reescritos mais densos, vários casos por teste.
 | `LimiteDePedidosTest` (com limite baixo: o sexto pedido do minuto recebe 429 com `Retry-After`, outro IP segue) | 1 |
 | `SegredosDoVaultTest` (contra um Vault falso local, sem banco: os quatro caminhos, valores na frente do `.env`, token revogado, outro ambiente e papel errado impedem a subida) | 3 |
 | `EmailEConfirmacaoApiTest` (o convite vai ao e-mail da pessoa e usá-lo confirma o e-mail; e-mail que já tem conta responde igual e só o dono fica sabendo; operação sensível sem passkey recente pede confirmação, a passkey de outra conta não confirma, a própria libera; aviso por e-mail; falhas de um bloco IPv6 /64 bloqueiam o bloco) | 4 |
-| `IpsTest` (IPv4 inteiro, IPv6 pelo bloco /64, IPv4 dentro de IPv6; sem banco e sem DNS) | 3 |
+| `IpsTest` (IPv4 inteiro, IPv6 pelo bloco /64, IPv4 dentro de IPv6; sem banco e sem DNS) | 4 |
 | `ConviteDeVinculoApiTest` (o convidado aceita e fica registrado quem convidou, quando, de qual IP, com o acesso apontando para o convite e os dois logs; só o convidado responde, recusa e cancelamento não dão acesso; resposta sempre igual e confirmação com passkey exigida) | 3 |
 | `DadosPessoaisCifradosTest` (o que fica na tabela, unicidade pela impressão digital, máscara, revelar com rastro, cifra adulterada por fora) | 13 |
-| `login/SenhaApiTest` (convite com senha, senha fraca recusada; link de redefinir não cadastra passkey; entra pelo e-mail, pelo nome de usuário e, com 2FA e a opção ligada, pelo celular; a mesma recusa para conta inexistente, senha errada e conta sem senha; erros repetidos bloqueiam a senha da conta mesmo vindo de IPs diferentes; nome de usuário que é o nome, só números ou repetido; 2FA: código errado dá outra chance, o mesmo código não vale duas vezes; computador de confiança só para a própria conta; administrador sem 2FA só ativa o 2FA; desligar o 2FA com um código atual; quem perdeu o app o desliga só com um código de recuperação, e o administrador tem de ativar de novo; esqueci só para quem tem senha, redefinir derruba tudo e pede o código com 2FA; trocar a senha pede a atual e derruba as outras sessões; operação sensível confirmada com a senha) | 19 |
+| `login/SenhaApiTest` (convite com senha, senha fraca recusada; link de redefinir não cadastra passkey; entra pelo e-mail, pelo nome de usuário e, com 2FA e a opção ligada, pelo celular; a mesma recusa para conta inexistente, senha errada e conta sem senha; erros repetidos bloqueiam a senha da conta mesmo vindo de IPs diferentes; nome de usuário que é o nome, só números ou repetido; 2FA: código errado dá outra chance, o mesmo código não vale duas vezes; computador de confiança só para a própria conta; administrador sem 2FA só ativa o 2FA; desligar o 2FA com um código atual; quem perdeu o app o desliga só com um código de recuperação, e o administrador tem de ativar de novo; esqueci só para quem tem senha, redefinir derruba tudo e pede o código com 2FA; trocar a senha pede a atual e derruba as outras sessões; operação sensível confirmada com a senha) | 27 |
 | `login/SenhasETotpTest` (Argon2id com sal aleatório, senha fraca, nome de usuário que é o nome, celular com o código do país, TOTP contra os vetores da RFC 6238, um passo de cada lado e passo já usado, QR code como matriz de 0 e 1; sem banco) | 7 |
+| `CorreioSmtpTest` (servidor de e-mail lento não segura quem pediu; uma mensagem recusada não derruba as seguintes; nada se perde ao encerrar; sem banco) | 1 |
 
 Cada correção da revisão foi conferida quebrando o código de propósito: sete mutações (convite liberado para quem tem outra empresa, convites pendentes que não vencem, validação que ignora a empresa inativa, inativar sem revogar, revelar sem exigir leitura, conferência liberada fora de um pedido, caminho torto aceito), e cada uma derrubou o teste certo. A primeira versão do teste de "fora de um pedido" não pegava a mutação (o Spring põe um pedido falso na thread do teste); ele passou a rodar numa thread nova.
 
@@ -354,7 +359,7 @@ Vault (`kawashi-secrets/smoke-passkey/<AMBIENTE>/<usuario>`); nas seguintes, ent
 software só serve para conta de teste do desenvolvimento: a chave fica no Vault, e não presa num
 aparelho. No fim faz logout e confere que o token parou de valer. A conta precisa ter acesso a uma
 empresa (a do `ServidorRealTest`) e, para a parte da plataforma, ser administradora da plataforma.
-Última execução: 24/11/2026, 59 ok (inclusive o convite do administrador novo chegando ao Mailpit), contra a conta fixa de teste (usuário 108 do
+Última execução: 29/12/2026, 59 ok (inclusive o convite do administrador novo chegando ao Mailpit), contra a conta fixa de teste (usuário 108 do
 `TESTE_DEV`). O Vault de desenvolvimento esquece a chave da passkey de software quando reinicia:
 depois disso, gere um convite novo (`criar-usuario.ps1 -UsuarioId 108`) e o roteiro cadastra outra.
 
@@ -390,8 +395,10 @@ depois disso, gere um convite novo (`criar-usuario.ps1 -UsuarioId 108`) e o rote
 
 ## Pendências
 
-- **Login por localização suspeita** ainda não existe, e o job de limpeza ainda não apaga os
-  computadores de confiança vencidos.
+- **Localização é a rede de origem, não o país.** Quem ataca de dentro da mesma rede não é percebido por
+  esta regra (ver "As diferenças", em [`docs/avaliacao.md`](docs/avaliacao.md)).
+- **Senhas na linha de comando do Docker:** scripts antigos do repositório de regras passam o token do
+  Vault em `docker exec -e VAULT_TOKEN=valor`, visível a quem lista os processos **desta** máquina.
 - **O log de alteração não guarda o valor antigo nem o novo**, só que o registro mudou.
 - **Integração contínua sem o Oracle:** o `.github/workflows/testes.yml` compila tudo e
   roda os testes que não precisam do Oracle; os de integração rodam na máquina de desenvolvimento.

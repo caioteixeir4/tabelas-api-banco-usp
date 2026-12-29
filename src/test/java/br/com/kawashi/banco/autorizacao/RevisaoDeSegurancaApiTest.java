@@ -109,12 +109,12 @@ class RevisaoDeSegurancaApiTest {
     }
 
     @Test
-    void revelarDocumentoExigeTambemLerAPessoa() throws Exception {
+    void revelarDocumentoExigeTambemVerAPessoaEODocumento() throws Exception {
         UsuarioDeTeste.Criado admin = usuarios.novo();
         long pessoa = usuarios.api(mvc, admin).pessoa();
-        autorizacao.criarPerfil(admin.empresaId(), "SO_REVELAR", "so revelar", List.of(Permissoes.DADO_PESSOAL_REVELAR), UsuarioDeTeste.QUEM);
+        autorizacao.criarPerfil(admin.empresaId(), "SO_REVELAR", "so revelar", List.of(Permissoes.DOCUMENTO_REVELAR), UsuarioDeTeste.QUEM);
         autorizacao.criarPerfil(admin.empresaId(), "LER_E_REVELAR", "ler e revelar",
-                List.of(Permissoes.PESSOA_LER, Permissoes.DADO_PESSOAL_REVELAR), UsuarioDeTeste.QUEM);
+                List.of(Permissoes.PESSOA_LER, Permissoes.PESSOA_DOCUMENTO_LER, Permissoes.TIPO_CLIENTE, Permissoes.DOCUMENTO_REVELAR), UsuarioDeTeste.QUEM);
 
         Api soRevelar = usuarios.api(mvc, usuarios.naEmpresa(admin.empresaId(), "SO_REVELAR"));
         soRevelar.get("/api/pessoas/" + pessoa + "/documento").andExpect(status().isForbidden());

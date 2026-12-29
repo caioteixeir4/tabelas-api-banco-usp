@@ -100,7 +100,8 @@ schemas protegidos e o Vault montados pelo `regras-banco-usp`. O que liga cada p
   navegador recebe só um cookie de sessão `HttpOnly`.
 - **Autorização multiempresa** (desde 23/11/2026): cada sessão vive dentro de uma empresa, e uma
   empresa não enxerga a outra (404). Perfis por empresa (ADMINISTRADOR, OPERADOR, CONSULTA, e os que o
-  administrador criar), permissão conferida em toda rota, só o administrador dá cargo, toda empresa
+  administrador criar), permissão conferida em toda rota, só o administrador dá cargo e escolhe o que cada
+  cargo vê das pessoas (quais tipos e quais dados: um empregado pode ver só o nome dos clientes), toda empresa
   com pelo menos um administrador, e um log de cada troca de cargo gravado pelo próprio banco. Empresa
   nova só pelo administrador da plataforma, que não enxerga os dados das empresas.
 - **Dados pessoais protegidos (LGPD):** CPF/CNPJ de pessoa, e-mail e telefone são gravados
@@ -305,7 +306,7 @@ proxy) e chamam os endpoints por MockMvc. Cada teste roda numa transação que �
 então não sobra dado no banco e os testes não interferem entre si. Os documentos usados são
 CNPJ/CPF válidos e aleatórios (`GeradorDeDocumentos`), nunca reais.
 
-A suíte tem **237 testes** (última execução completa, 29/12/2026, todos passando). Toda
+A suíte tem **248 testes** (última execução completa, 29/12/2026, todos passando). Toda
 chamada à API nos testes finge vir do BFF (`testes/Api` manda o segredo de teste e um IP de navegador)
 e vai com token: `testes/UsuarioDeTeste` cria a empresa, os perfis, o usuário e o vínculo de
 ADMINISTRADOR (dentro da transação do teste, que é desfeita) e emite o token preso à empresa. Cada
@@ -321,6 +322,7 @@ e os testes foram reescritos mais densos, vários casos por teste.
 | `EmpresaEFilialApiTest` (a plataforma cria a empresa com o primeiro administrador e não enxerga os dados; inativada, a sessão de quem estava nela cai; administrador de empresa não usa as rotas da plataforma; cada sessão só vê a sua empresa; filiais) | 12 |
 | `AutorizacaoApiTest` (nenhuma rota sem regra; cadastros de outra empresa dão 404 em todas as rotas; CONSULTA só lê, OPERADOR não revela nem mexe em usuários; sem empresa só dá para escolher; troca de cargo vale na hora e fica no log com de/para e quem; a empresa nunca fica sem administrador; desativar tira o acesso, inclusive por outro caminho; perfis editáveis menos o ADMINISTRADOR e as permissões exclusivas) | 15 |
 | `PessoaApiTest` (tipos, natureza e documento, participação, soma dos sócios) | 15 |
+| `VisaoDePessoasApiTest` (o cargo que só vê o nome dos clientes não recebe CPF, contato nem endereço por rota nenhuma; cada permissão abre só o seu dado; revelar documento não revela contato; dado oculto não ordena a lista nem se altera; mudar o cargo vale na hora; campo novo na resposta precisa ser classificado) | 10 |
 | `ContatoEEnderecoApiTest` (as mesmas regras com dono filial e dono pessoa) | 12 |
 | `LogDaAplicacaoTest` (rastro de cada mudança, encadeamento, o que a API não consegue fazer no log) | 7 |
 | `ServidorRealTest` (porta real: 12 pedidos simultâneos contra as travas e contra o log, corpo fragmentado) | 8 |
@@ -332,7 +334,7 @@ e os testes foram reescritos mais densos, vários casos por teste.
 | `TratadorDeErrosTest` | 2 |
 | `CifraDeDadosTest` (cifra, impressão digital, adulteração, chave errada, máscaras; sem banco) | 11 |
 | `TermosApiTest` (sem aceite, nada de negócio nem da plataforma: 403; aceite parcial continua pendente; aceite grava versão, IP e hora, não duplica e vai para o log de segurança; versão que não é a vigente: 422 e nada gravado) | 3 |
-| `RevisaoDeSegurancaApiTest` (as correções da revisão de 23/11/2026: convite só para conta que é só desta empresa; convites antigos vencem; empresa inativada derruba as sessões; revelar exige ler; falha fechada numa thread sem pedido; caminho com `;`, `%61` ou `//` recusado antes dos filtros) | 6 |
+| `RevisaoDeSegurancaApiTest` (as correções da revisão de 23/11/2026: convite só para conta que é só desta empresa; convites antigos vencem; empresa inativada derruba as sessões; revelar exige ver a pessoa e o documento; falha fechada numa thread sem pedido; caminho com `;`, `%61` ou `//` recusado antes dos filtros) | 6 |
 | `LimiteDePedidosTest` (com limite baixo: o sexto pedido do minuto recebe 429 com `Retry-After`, outro IP segue) | 1 |
 | `SegredosDoVaultTest` (contra um Vault falso local, sem banco: os quatro caminhos, valores na frente do `.env`, token revogado, outro ambiente e papel errado impedem a subida) | 3 |
 | `EmailEConfirmacaoApiTest` (o convite vai ao e-mail da pessoa e usá-lo confirma o e-mail; e-mail que já tem conta responde igual e só o dono fica sabendo; operação sensível sem passkey recente pede confirmação, a passkey de outra conta não confirma, a própria libera; aviso por e-mail; falhas de um bloco IPv6 /64 bloqueiam o bloco) | 4 |

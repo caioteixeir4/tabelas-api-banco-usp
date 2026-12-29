@@ -317,7 +317,9 @@ class AutorizacaoApiTest {
         operador.post("/api/empresas/" + admin.empresaId() + "/pessoas", Api.pessoaJson("CLIENTE", GeradorDeDocumentos.cpf(), null, null))
                 .andExpect(status().isForbidden());
         assertThat(jdbc.queryForList("SELECT PERMISSAO FROM " + schemas.log("LOG_PERMISSAO") + " WHERE EMPRESA_ID = ? AND EVENTO = 'PERMISSAO_REMOVIDA'",
-                String.class, admin.empresaId())).containsExactlyInAnyOrder("PESSOA_GERENCIAR", "FILIAL_LER", "FILIAL_GERENCIAR");
+                String.class, admin.empresaId())).containsExactlyInAnyOrder("PESSOA_GERENCIAR", "FILIAL_LER", "FILIAL_GERENCIAR",
+                        "PESSOA_DOCUMENTO_LER", "PESSOA_CONTATO_LER", "PESSOA_ENDERECO_LER", "PESSOA_FUNCAO_LER",
+                        "TIPO_CLIENTE", "TIPO_COLABORADOR", "TIPO_SOCIO", "TIPO_FORNECEDOR");
 
         // Permissao exclusiva do administrador nao vai para outro perfil; o ADMINISTRADOR nao se edita.
         api.put("/api/perfis/" + operadorId + "/permissoes", "{\"permissoes\":[\"USUARIO_GERENCIAR\"]}")
@@ -331,10 +333,10 @@ class AutorizacaoApiTest {
 
     @Test
     void administradorCriaPerfilProprio() throws Exception {
-        api.post("/api/perfis", "{\"nome\":\"financeiro\",\"permissoes\":[\"EMPRESA_LER\",\"DADO_PESSOAL_REVELAR\",\"PESSOA_LER\"]}")
+        api.post("/api/perfis", "{\"nome\":\"financeiro\",\"permissoes\":[\"EMPRESA_LER\",\"DOCUMENTO_REVELAR\",\"PESSOA_LER\"]}")
                 .andExpect(status().isCreated());
         api.get("/api/perfis").andExpect(jsonPath("$[?(@.nome == 'FINANCEIRO')].permissoes[*]",
-                org.hamcrest.Matchers.containsInAnyOrder("DADO_PESSOAL_REVELAR", "EMPRESA_LER", "PESSOA_LER")));
+                org.hamcrest.Matchers.containsInAnyOrder("DOCUMENTO_REVELAR", "EMPRESA_LER", "PESSOA_LER")));
         api.post("/api/perfis", "{\"nome\":\"Financeiro\",\"permissoes\":[]}").andExpect(status().isConflict());
         api.post("/api/perfis", "{\"nome\":\"chefe\",\"permissoes\":[\"PERFIL_GERENCIAR\"]}").andExpect(status().isUnprocessableEntity());
         api.post("/api/perfis", "{\"nome\":\"x\",\"permissoes\":[\"NAO_EXISTE\"]}").andExpect(status().isUnprocessableEntity());

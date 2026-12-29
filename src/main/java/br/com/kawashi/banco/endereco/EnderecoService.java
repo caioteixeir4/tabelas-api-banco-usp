@@ -8,6 +8,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import br.com.kawashi.banco.autorizacao.Permissoes;
 import br.com.kawashi.banco.auxiliar.Dono;
 import br.com.kawashi.banco.auxiliar.Donos;
 import br.com.kawashi.banco.compartilhado.Documentos;
@@ -26,6 +27,8 @@ import br.com.kawashi.banco.log.RegistroDeAlteracoes;
 public class EnderecoService {
 
     static final String TABELA = "ENDERECO";
+    /** Dado das pessoas que o cargo precisa ver para chegar aqui (o das filiais vem com o FILIAL_LER). */
+    private static final String DADO = Permissoes.PESSOA_ENDERECO_LER;
 
     private static final String PROMOVA_OUTRO = "promova outro endereço a principal antes.";
 
@@ -40,7 +43,7 @@ public class EnderecoService {
     }
 
     public Endereco criar(Dono dono, EnderecoRequest dados) {
-        donos.travarAtivo(dono, "endereço");
+        donos.travarAtivo(dono, "endereço", DADO);
         // O primeiro endereco do dono e sempre o principal, mesmo que o pedido diga o contrario.
         boolean principal = repositorio.count(dono.<Endereco>filtro()) == 0 || Boolean.TRUE.equals(dados.principal());
         if (principal) {
@@ -63,20 +66,20 @@ public class EnderecoService {
     public Endereco buscar(Long id) {
         Endereco endereco = repositorio.findById(id).orElseThrow(() -> new RecursoNaoEncontradoException("Endereço", id));
         // O endereco e da empresa do dono, e quem le precisa poder ler o dono.
-        donos.exigirQueExiste(Dono.de(endereco.getFilialId(), endereco.getPessoaId()));
+        donos.exigirQueExiste(Dono.de(endereco.getFilialId(), endereco.getPessoaId()), DADO);
         return endereco;
     }
 
     @Transactional(readOnly = true)
     public Page<Endereco> listar(Dono dono, Pageable paginacao) {
-        donos.exigirQueExiste(dono);
+        donos.exigirQueExiste(dono, DADO);
         return repositorio.findAll(dono.<Endereco>filtro(), paginacao);
     }
 
     public Endereco atualizar(Long id, EnderecoRequest dados) {
         Endereco endereco = buscar(id);
         Dono dono = endereco.dono();
-        donos.travar(dono);
+        donos.travar(dono, DADO);
         boolean principal = Boolean.TRUE.equals(dados.principal());
         if (endereco.isPrincipal() && !principal) {
             // Como ha sempre um unico principal, se este deixar de ser, o dono ficaria sem nenhum.
@@ -103,7 +106,7 @@ public class EnderecoService {
     public void excluir(Long id) {
         Endereco endereco = buscar(id);
         Dono dono = endereco.dono();
-        donos.travar(dono);
+        donos.travar(dono, DADO);
         if (endereco.isPrincipal() && repositorio.count(dono.<Endereco>filtro()) > 1) {
             throw new RegraDeNegocioException(
                     "O endereço principal não pode ser excluído enquanto houver outros endereços: " + PROMOVA_OUTRO);

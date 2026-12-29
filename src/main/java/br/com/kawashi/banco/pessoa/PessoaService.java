@@ -18,6 +18,7 @@ import br.com.kawashi.banco.compartilhado.Documentos;
 import br.com.kawashi.banco.compartilhado.Textos;
 import br.com.kawashi.banco.compartilhado.cifra.CifraDeDados;
 import br.com.kawashi.banco.compartilhado.cifra.Mascaras;
+import br.com.kawashi.banco.compartilhado.erros.AcessoNegadoException;
 import br.com.kawashi.banco.compartilhado.erros.ConflitoException;
 import br.com.kawashi.banco.compartilhado.erros.ParametroInvalidoException;
 import br.com.kawashi.banco.compartilhado.erros.RecursoNaoEncontradoException;
@@ -45,14 +46,16 @@ public class PessoaService {
     private final JdbcTemplate jdbc;
     private final RegistroDeAlteracoes log;
     private final CifraDeDados cifra;
+    private final VisaoDePessoas visao;
 
     public PessoaService(PessoaRepository repositorio, EmpresaRepository empresas, JdbcTemplate jdbc,
-            RegistroDeAlteracoes log, CifraDeDados cifra) {
+            RegistroDeAlteracoes log, CifraDeDados cifra, VisaoDePessoas visao) {
         this.repositorio = repositorio;
         this.empresas = empresas;
         this.jdbc = jdbc;
         this.log = log;
         this.cifra = cifra;
+        this.visao = visao;
     }
 
     public Pessoa criar(Long empresaId, PessoaRequest dados) {
@@ -65,6 +68,7 @@ public class PessoaService {
                     + " está inativa. Só é possível cadastrar pessoas em empresa ativa.");
         }
         TipoDePessoa tipo = TipoDePessoa.valueOf(dados.tipo());
+        visao.exigirCadastro(tipo);
         BigDecimal participacao = participacaoPara(tipo, dados.participacao());
         String cargo = cargoPara(tipo, dados.cargo());
         if (Mascaras.eMascara(dados.documento())) {
@@ -91,6 +95,7 @@ public class PessoaService {
     public Pessoa buscar(Long id) {
         Pessoa pessoa = repositorio.findById(id).orElseThrow(() -> new RecursoNaoEncontradoException("Pessoa", id));
         Autorizacao.conferirEmpresa(pessoa.getEmpresaId(), "Pessoa", id);
+        visao.exigirAlcance(pessoa.getTipo(), id);
         return pessoa;
     }
 
@@ -102,6 +107,11 @@ public class PessoaService {
         }
         List<Specification<Pessoa>> filtros = new ArrayList<>();
         filtros.add((raiz, consulta, cb) -> cb.equal(raiz.get("empresaId"), empresaId));
+        List<TipoDePessoa> tipos = visao.tipos();
+        if (tipos.isEmpty()) {
+            return Page.empty(paginacao);
+        }
+        filtros.add((raiz, consulta, cb) -> raiz.get("tipo").in(tipos));
         if (tipo != null && !tipo.isBlank()) {
             TipoDePessoa filtro = tipoDoFiltro(tipo);
             filtros.add((raiz, consulta, cb) -> cb.equal(raiz.get("tipo"), filtro));
@@ -114,11 +124,28 @@ public class PessoaService {
 
     public Pessoa atualizar(Long id, PessoaRequest dados) {
         Pessoa pessoa = buscar(id);
+        boolean veDocumento = visao.documento();
+        if (veDocumento && (dados.documento() == null || dados.documento().isBlank())) {
+            throw new ParametroInvalidoException("O documento é obrigatório.");
+        }
+        if (!veDocumento && dados.documento() != null && !dados.documento().isBlank()) {
+            // Comparar com o guardado responderia "e este mesmo": serviria para adivinhar o documento.
+            throw new AcessoNegadoException("Sem permissão", "O seu cargo não vê o documento desta pessoa: altere sem mandar o documento.");
+        }
         if (!pessoa.getTipo().name().equals(dados.tipo())
                 || !pessoa.getNatureza().equals(dados.natureza())
-                || !mesmoDocumento(pessoa, dados.documento())) {
+                || (veDocumento && !mesmoDocumento(pessoa, dados.documento()))) {
             throw new RegraDeNegocioException("O tipo, a natureza e o documento de uma pessoa não podem ser alterados "
                     + "depois do cadastro. Para outro papel, cadastre a pessoa de novo com o novo tipo.");
+        }
+        if (!visao.funcao()) {
+            // Quem nao ve o cargo nem a participacao nao mexe neles: ficam como estao.
+            if (dados.participacao() != null || dados.cargo() != null) {
+                throw new AcessoNegadoException("Sem permissão", "O seu cargo não vê o cargo nem a participação desta pessoa: altere sem mandar estes campos.");
+            }
+            pessoa.atualizar(dados.nome(), pessoa.getParticipacao(), pessoa.getCargo());
+            log.alterou(TABELA, id, "dados cadastrais");
+            return pessoa;
         }
         BigDecimal participacao = participacaoPara(pessoa.getTipo(), dados.participacao());
         String cargo = cargoPara(pessoa.getTipo(), dados.cargo());

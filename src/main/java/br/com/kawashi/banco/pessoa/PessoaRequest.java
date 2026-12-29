@@ -29,7 +29,7 @@ public record PessoaRequest(
         @Pattern(regexp = "F|J", message = "Natureza inválida (use F para pessoa física ou J para jurídica)")
         String natureza,
 
-        @NotBlank(message = "O documento é obrigatório")
+        @NotBlank(message = "O documento é obrigatório", groups = PessoaRequest.Cadastro.class)
         @Size(max = 30, message = "O documento aceita no máximo 30 caracteres")
         String documento,
 
@@ -44,6 +44,10 @@ public record PessoaRequest(
 
         @Size(max = 100, message = "O cargo aceita no máximo 100 caracteres")
         String cargo) {
+
+    /** So no cadastro o documento e obrigatorio para todos: na alteracao, quem nao o ve nao tem o que mandar. */
+    public interface Cadastro {
+    }
 
     public PessoaRequest {
         tipo = maiuscula(tipo);

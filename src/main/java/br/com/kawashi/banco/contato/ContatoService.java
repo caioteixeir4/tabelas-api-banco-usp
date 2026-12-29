@@ -6,6 +6,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import br.com.kawashi.banco.autorizacao.Permissoes;
 import br.com.kawashi.banco.auxiliar.Dono;
 import br.com.kawashi.banco.auxiliar.Donos;
 import br.com.kawashi.banco.compartilhado.Documentos;
@@ -28,6 +29,8 @@ import br.com.kawashi.banco.log.RegistroDeAlteracoes;
 public class ContatoService {
 
     static final String TABELA = "CONTATO";
+    /** Dado das pessoas que o cargo precisa ver para chegar aqui (o das filiais vem com o FILIAL_LER). */
+    private static final String DADO = Permissoes.PESSOA_CONTATO_LER;
 
     private final ContatoRepository repositorio;
     private final Donos donos;
@@ -42,7 +45,7 @@ public class ContatoService {
     }
 
     public Contato criar(Dono dono, ContatoRequest dados) {
-        donos.travarAtivo(dono, "contato");
+        donos.travarAtivo(dono, "contato", DADO);
         TipoDeContato tipo = TipoDeContato.valueOf(dados.tipo());
         if (Mascaras.eMascara(dados.valor())) {
             throw new ParametroInvalidoException("O valor veio mascarado. No cadastro, informe o contato completo.");
@@ -67,20 +70,20 @@ public class ContatoService {
     public Contato buscar(Long id) {
         Contato contato = repositorio.findById(id).orElseThrow(() -> new RecursoNaoEncontradoException("Contato", id));
         // O contato e da empresa do dono, e quem le precisa poder ler o dono.
-        donos.exigirQueExiste(Dono.de(contato.getFilialId(), contato.getPessoaId()));
+        donos.exigirQueExiste(Dono.de(contato.getFilialId(), contato.getPessoaId()), DADO);
         return contato;
     }
 
     @Transactional(readOnly = true)
     public Page<Contato> listar(Dono dono, Pageable paginacao) {
-        donos.exigirQueExiste(dono);
+        donos.exigirQueExiste(dono, DADO);
         return repositorio.findAll(dono.<Contato>filtro(), paginacao);
     }
 
     public Contato atualizar(Long id, ContatoRequest dados) {
         Contato contato = buscar(id);
         Dono dono = contato.dono();
-        donos.travar(dono);
+        donos.travar(dono, DADO);
         TipoDeContato tipo = contato.getTipo();
         if (!tipo.name().equals(dados.tipo())) {
             throw new RegraDeNegocioException("O tipo de um contato não pode ser alterado. Cadastre outro contato com o novo tipo.");
@@ -119,7 +122,7 @@ public class ContatoService {
     public void excluir(Long id) {
         Contato contato = buscar(id);
         Dono dono = contato.dono();
-        donos.travar(dono);
+        donos.travar(dono, DADO);
         if (contato.isPrincipal() && repositorio.count(doDono(dono, contato.getTipo())) > 1) {
             throw new RegraDeNegocioException("O contato principal não pode ser excluído enquanto houver outros do mesmo tipo: "
                     + "marque outro como principal antes.");

@@ -509,7 +509,7 @@ flowchart TB
     Q5 -- não --> X5["403"]:::ruim
     Q5 -- sim --> Q6{"é operação sensível?<br/>confirmou há até 5 min?"}:::pergunta
     Q6 -- "falta confirmar" --> X6["403 com confirmar: true:<br/>o site pede<br/>senha ou passkey"]:::meio
-    Q6 -- "não é, ou confirmou" --> Q7{"o registro é<br/>desta empresa?"}:::pergunta
+    Q6 -- "não é, ou confirmou" --> Q7{"o registro é desta<br/>empresa, e de um tipo que<br/>o cargo alcança?"}:::pergunta
     Q7 -- não --> X7["404, como se<br/>não existisse"]:::ruim
     Q7 -- sim --> OK["executa: alteração e log<br/>na mesma transação"]:::bom
 
@@ -528,7 +528,39 @@ Quatro casos saem desse caminho:
 - **Rotas da plataforma** (criar e inativar empresas): em vez do cargo na empresa, exigem que a pessoa esteja
   em `ADMIN_PLATAFORMA`.
 - **Contatos e endereços:** a permissão depende de quem é o dono (filial ou pessoa). Por isso a API acha o
-  dono primeiro (404, se for de outra empresa) e só depois confere o cargo (403).
+  dono primeiro (404, se for de outra empresa ou de um tipo de pessoa que o cargo não alcança) e só depois
+  confere o cargo (403).
+
+### O que cada cargo vê de uma pessoa
+
+Carlos é o dono da empresa e João, o empregado. Carlos abre "Usuários e cargos" e marca, no cargo do João, os
+tipos de pessoa e os dados que ele precisa ver. "Ver pessoas" sozinho dá só o nome, o tipo e se está ativa; cada
+dado a mais é uma permissão.
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#eef2f7", "primaryBorderColor": "#5d6b7c", "primaryTextColor": "#10161d", "textColor": "#10161d", "titleColor": "#10161d", "tertiaryColor": "#ffffff", "tertiaryTextColor": "#10161d", "lineColor": "#7d8ca0", "edgeLabelBackground": "#eef2f7", "clusterBkg": "#f6f8fb", "clusterBorder": "#9aa8b8", "actorBkg": "#ffffff", "actorBorder": "#5d6b7c", "actorTextColor": "#10161d", "actorLineColor": "#7d8ca0", "signalColor": "#5d6b7c", "signalTextColor": "#10161d", "sequenceNumberColor": "#ffffff", "noteBkgColor": "#dfe5ec", "noteBorderColor": "#5d6b7c", "noteTextColor": "#10161d"}, "flowchart": {"subGraphTitleMargin": {"top": 4, "bottom": 16}}, "sequence": {"wrap": true, "width": 190, "actorMargin": 30}}}%%
+flowchart TB
+    J(["<b>João</b> abre<br/>uma pessoa"]):::pessoa --> T{"o cargo alcança<br/>o tipo dela?"}:::pergunta
+    T -- não --> X["404, e ela não entra<br/>na lista nem no total"]:::ruim
+    T -- sim --> N["nome, tipo e situação"]:::bom
+    N --> D{"vê este dado?<br/>documento, contato,<br/>endereço, cargo<br/>ou participação"}:::pergunta
+    D -- não --> O["o valor não sai da API:<br/>a tela mostra<br/><b>sem acesso</b>"]:::ruim
+    D -- sim --> M["documento e contato<br/>mascarados;<br/>o resto, inteiro"]:::bom
+    M --> V{"pediu o valor inteiro<br/>e pode revelar?"}:::pergunta
+    V -- não --> F["continua<br/>mascarado"]:::ruim
+    V -- sim --> I["valor inteiro"]:::bom
+    I --> L[("<b>LOG_ACESSO</b><br/>quem viu, quando")]:::dado
+
+    classDef pessoa fill:#cfe0ff,stroke:#2f5fb3,color:#10254a
+    classDef dado fill:#ddd0fb,stroke:#6b46b8,color:#28174e
+    classDef pergunta fill:#fff6c2,stroke:#a88400,color:#332900
+    classDef bom fill:#bdecc9,stroke:#1a7f37,color:#0c2f18
+    classDef ruim fill:#ffc9c2,stroke:#b42318,color:#47120d
+```
+
+O dado escondido também não vira pista: não ordena a lista, e quem altera a pessoa não mexe nele nem consegue
+testar se acertou o CPF. As permissões, uma a uma, estão em
+[`api-e-regras.md`](api-e-regras.md#o-que-cada-cargo-vê-das-pessoas).
 
 ## 10. Uma identidade, várias empresas
 
@@ -701,7 +733,7 @@ flowchart TB
 | **S**poofing: passar-se por outro | senha vazada; passkey clonada; token inventado | 2FA por risco, contador da passkey, token aleatório de 256 bits guardado como hash | C01 a C10, C12; `SenhaApiTest`, `PasskeyApiTest` |
 | **T**ampering: alterar dados | levar um valor cifrado para outra coluna; mexer no log | cifra autenticada com contexto; corrente de hash e âncora | C28; `Test-SchemaLogSomenteInsercao`, `Test-AncoraDoLog` |
 | **R**epudiation: negar o que fez | "não fui eu que dei esse cargo" | gatilho grava quem, de, para e quando; `LOG_ACESSO` com a conta e o IP | C21, C24, C26 |
-| **I**nformation disclosure: ver o que não deve | empresa A lendo a B; Infra lendo clientes | sessão presa à empresa e 404; máscara e revelação registrada; VPD | C13 a C20; `Test-VpdInfra` |
+| **I**nformation disclosure: ver o que não deve | empresa A lendo a B; Infra lendo clientes | sessão presa à empresa e 404; cada cargo vê só os dados que o administrador marcou; máscara e revelação registrada; VPD | C13 a C20; `VisaoDePessoasApiTest`, `Test-VpdInfra` |
 | **D**enial of service: derrubar | robô testando senhas; corpo gigante | limites por IP no BFF e na API; 64 KB por corpo; a conta bloqueada ainda entra com passkey | C08, C09; `LimiteDePedidosTest` |
 | **E**levation of privilege: ganhar poder | consulta se promovendo; empresa sem administrador | permissão exclusiva do administrador; gatilhos no banco; confirmação recente | C22, C23, C25; `Test-Autorizacao` |
 

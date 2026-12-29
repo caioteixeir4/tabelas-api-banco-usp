@@ -75,7 +75,7 @@ public class ContatoController {
      * Revela o valor completo do contato. Caminho separado de proposito: toda consulta fica no log
      * de acesso (LOG_ACESSO) com o caminho /api/contatos/{id}/valor.
      */
-    @Exige({Permissoes.DADO_PESSOAL_REVELAR})
+    @Exige({Permissoes.CONTATO_REVELAR})
     @GetMapping("/contatos/{id}/valor")
     public ValorRevelado revelarValor(@PathVariable Long id) {
         Contato contato = servico.buscar(id);

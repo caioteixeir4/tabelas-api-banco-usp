@@ -12,7 +12,20 @@ public final class Permissoes {
     public static final String FILIAL_GERENCIAR = "FILIAL_GERENCIAR";
     public static final String PESSOA_LER = "PESSOA_LER";
     public static final String PESSOA_GERENCIAR = "PESSOA_GERENCIAR";
-    public static final String DADO_PESSOAL_REVELAR = "DADO_PESSOAL_REVELAR";
+    /** Um dado das pessoas em cada uma; o que o cargo nao ve nao sai na resposta (ver VisaoDePessoas). */
+    public static final String PESSOA_DOCUMENTO_LER = "PESSOA_DOCUMENTO_LER";
+    public static final String PESSOA_CONTATO_LER = "PESSOA_CONTATO_LER";
+    public static final String PESSOA_ENDERECO_LER = "PESSOA_ENDERECO_LER";
+    /** O cargo do colaborador e a participacao do socio. */
+    public static final String PESSOA_FUNCAO_LER = "PESSOA_FUNCAO_LER";
+    /** Quais tipos de pessoa o cargo alcanca, para ver e para gerenciar. */
+    public static final String TIPO_CLIENTE = "TIPO_CLIENTE";
+    public static final String TIPO_COLABORADOR = "TIPO_COLABORADOR";
+    public static final String TIPO_SOCIO = "TIPO_SOCIO";
+    public static final String TIPO_FORNECEDOR = "TIPO_FORNECEDOR";
+    /** O valor inteiro, no lugar da mascara (cada consulta fica no LOG_ACESSO). */
+    public static final String DOCUMENTO_REVELAR = "DOCUMENTO_REVELAR";
+    public static final String CONTATO_REVELAR = "CONTATO_REVELAR";
     /** Exclusiva do ADMINISTRADOR. */
     public static final String USUARIO_GERENCIAR = "USUARIO_GERENCIAR";
     /** Exclusiva do ADMINISTRADOR: dar cargo e editar perfis. */

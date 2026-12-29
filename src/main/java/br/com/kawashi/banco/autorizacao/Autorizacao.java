@@ -37,11 +37,14 @@ public class Autorizacao {
     private static final String ATRIBUTO = "kawashi.permissoes";
     private static final ThreadLocal<Boolean> SEM_CONFERIR = new ThreadLocal<>();
 
+    /** Ver tudo, mascarado: o administrador da empresa desmarca o que cada cargo nao precisa ver. */
+    private static final List<String> LEITURA = List.of(Permissoes.EMPRESA_LER, Permissoes.FILIAL_LER, Permissoes.PESSOA_LER,
+            Permissoes.PESSOA_DOCUMENTO_LER, Permissoes.PESSOA_CONTATO_LER, Permissoes.PESSOA_ENDERECO_LER, Permissoes.PESSOA_FUNCAO_LER,
+            Permissoes.TIPO_CLIENTE, Permissoes.TIPO_COLABORADOR, Permissoes.TIPO_SOCIO, Permissoes.TIPO_FORNECEDOR);
     /** As permissoes de cada perfil com que uma empresa nasce (o ADMINISTRADOR tem todas). */
     static final Map<String, List<String>> PERFIS_PADRAO = Map.of(
-            "OPERADOR", List.of(Permissoes.EMPRESA_LER, Permissoes.FILIAL_LER, Permissoes.FILIAL_GERENCIAR,
-                    Permissoes.PESSOA_LER, Permissoes.PESSOA_GERENCIAR),
-            "CONSULTA", List.of(Permissoes.EMPRESA_LER, Permissoes.FILIAL_LER, Permissoes.PESSOA_LER));
+            "OPERADOR", juntar(LEITURA, Permissoes.FILIAL_GERENCIAR, Permissoes.PESSOA_GERENCIAR),
+            "CONSULTA", LEITURA);
 
     public record Vinculo(long empresaId, String razaoSocial, String perfil, boolean administrador) {
     }
@@ -75,13 +78,14 @@ public class Autorizacao {
         }
     }
 
+    /** O cargo tem pelo menos uma das permissoes, na empresa da sessao? Sem sessao, nao. */
+    public boolean pode(String... algumaDestas) {
+        return liberado() || Arrays.stream(algumaDestas).anyMatch(permissoesDoPedido()::contains);
+    }
+
     /** Exige pelo menos uma das permissoes, na empresa da sessao (403). */
     public void exigir(String... algumaDestas) {
-        if (liberado()) {
-            return;
-        }
-        Set<String> tem = permissoesDoPedido();
-        if (Arrays.stream(algumaDestas).noneMatch(tem::contains)) {
+        if (!pode(algumaDestas)) {
             throw new AcessoNegadoException("Sem permissão", "O seu perfil nesta empresa não permite esta ação.");
         }
     }
@@ -203,5 +207,9 @@ public class Autorizacao {
     /** Dentro de {@link #semConferir}: o codigo interno pediu, explicitamente, para nao conferir. */
     public static boolean liberado() {
         return Boolean.TRUE.equals(SEM_CONFERIR.get());
+    }
+
+    private static List<String> juntar(List<String> base, String... mais) {
+        return java.util.stream.Stream.concat(base.stream(), Arrays.stream(mais)).toList();
     }
 }

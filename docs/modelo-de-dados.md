@@ -115,7 +115,8 @@ São criadas pelo repositório de regras (`14_autorizacao.sql`), como as do logi
 tabela pode tudo nela, e o dono aqui é um schema em que ninguém loga.
 
 - **`PERMISSAO`**: cada ação que a API protege, por código (`PESSOA_LER`, `PESSOA_GERENCIAR`,
-  `DADO_PESSOAL_REVELAR`, `USUARIO_GERENCIAR`...). Lista fixa: a API só lê. `EXCLUSIVA_ADMIN` marca
+  `PESSOA_DOCUMENTO_LER`, `TIPO_CLIENTE`...; são 18, com uma por dado das pessoas e uma por tipo). Lista
+  fixa: a API só lê. `EXCLUSIVA_ADMIN` marca
   as que só o ADMINISTRADOR pode ter (dar cargo e gerenciar usuários).
 - **`PERFIL`**: os cargos **de cada empresa**. Toda empresa nasce com ADMINISTRADOR, OPERADOR e
   CONSULTA, e o administrador pode criar outros. O ADMINISTRADOR é `FIXO`: tem todas as permissões
@@ -538,7 +539,8 @@ fora, porque precisam de busca e ordenação.
 **Camada 3, como funciona.** As respostas mostram `***.982.247-**`, `f***@exemplo.com.br`,
 `(11) *****-4321`. O valor inteiro só sai por `GET /api/pessoas/{id}/documento` e
 `GET /api/contatos/{id}/valor`, que ficam no `LOG_ACESSO`: dá para responder "quem viu o documento de
-quem, e quando". Esses caminhos exigem a permissão `DADO_PESSOAL_REVELAR`. Para não
+quem, e quando". Esses caminhos exigem `DOCUMENTO_REVELAR` e `CONTATO_REVELAR`, e nem a
+máscara aparece para o cargo que não pode ver o dado. Para não
 obrigar quem só tem a máscara a conhecer o valor inteiro, a atualização aceita a máscara devolvida
 como "não mexa no valor"; a máscara de outro valor é recusada, e no cadastro valor mascarado não vale.
 

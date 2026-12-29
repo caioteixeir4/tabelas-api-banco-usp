@@ -484,8 +484,9 @@ As tabelas e as travas do banco estão em `14_autorizacao.sql`, no repositório 
   apagam, nem pelo DBA (`ORA-20116`): tirar é desativar, e isso fica no log. É encadeado por hash.
 - **Contato e endereço** seguem o dono: os de uma filial usam as permissões de filial, os de uma
   pessoa, as de pessoa. Quem gerencia também lê.
-- **Revelar o documento** de uma pessoa exige `DADO_PESSOAL_REVELAR` **e** poder ler a pessoa: um
-  perfil só com "revelar" não percorre os ids lendo documentos.
+- **Revelar** exige também poder ver o dado mascarado: `DOCUMENTO_REVELAR` com `PESSOA_DOCUMENTO_LER`, e
+  `CONTATO_REVELAR` com `PESSOA_CONTATO_LER` (nas filiais, `FILIAL_LER`). Um perfil só com "revelar" não
+  percorre os ids lendo documentos.
 - **Convite novo de recuperação** (`POST /api/usuarios/{id}/convite`) só para conta que é **só desta
   empresa**: com vínculo ativo aqui, sem vínculo com outra empresa e sem ser administrador da
   plataforma (senão `422`: só a equipe da plataforma resolve). O segredo vai para o e-mail da conta, e
@@ -502,12 +503,50 @@ As tabelas e as travas do banco estão em `14_autorizacao.sql`, no repositório 
 | `EMPRESA_LER`, `FILIAL_LER`, `PESSOA_LER` | ✓ | ✓ | ✓ |
 | `FILIAL_GERENCIAR`, `PESSOA_GERENCIAR` (criar, alterar, inativar, excluir; contatos e endereços) | ✓ | ✓ | |
 | `EMPRESA_ALTERAR` (dados da própria empresa) | ✓ | | |
-| `DADO_PESSOAL_REVELAR` (CPF, e-mail e telefone inteiros) | ✓ | | |
+| `TIPO_CLIENTE`, `TIPO_COLABORADOR`, `TIPO_SOCIO`, `TIPO_FORNECEDOR` (quais pessoas) | ✓ | ✓ | ✓ |
+| `PESSOA_DOCUMENTO_LER`, `PESSOA_CONTATO_LER`, `PESSOA_ENDERECO_LER`, `PESSOA_FUNCAO_LER` (quais dados) | ✓ | ✓ | ✓ |
+| `DOCUMENTO_REVELAR` (CPF/CNPJ inteiro), `CONTATO_REVELAR` (e-mail e telefone inteiros) | ✓ | | |
 | `USUARIO_GERENCIAR` (exclusiva) | ✓ | | |
 | `PERFIL_GERENCIAR` (exclusiva: dar cargo, editar perfis) | ✓ | | |
 
 Esses são os perfis com que toda empresa nasce. O administrador muda o que OPERADOR e CONSULTA
 fazem e cria perfis novos; as permissões exclusivas não vão para eles.
+
+### O que cada cargo vê das pessoas
+
+O administrador da empresa decide, cargo por cargo, o que o empregado vê. Exemplo: um cargo "Atendente" com
+`PESSOA_LER` e `TIPO_CLIENTE` mostra só o nome dos clientes, sem CPF, contato nem endereço. O desenho está em
+[`diagramas.md`](diagramas.md#o-que-cada-cargo-vê-de-uma-pessoa).
+
+| Permissão | O que abre |
+|---|---|
+| `PESSOA_LER` | nome, tipo, natureza (física ou jurídica) e situação. Nada mais |
+| `TIPO_...` | de quais tipos. Sem nenhum, o cargo não vê ninguém. Vale também para gerenciar |
+| `PESSOA_DOCUMENTO_LER` | CPF/CNPJ mascarado |
+| `PESSOA_CONTATO_LER` | e-mail e telefone mascarados |
+| `PESSOA_ENDERECO_LER` | endereços |
+| `PESSOA_FUNCAO_LER` | cargo do colaborador e participação do sócio |
+| `DOCUMENTO_REVELAR`, `CONTATO_REVELAR` | o valor inteiro, com registro no `LOG_ACESSO` |
+
+- **Quem decide é a API, não a tela** (`VisaoDePessoas`). O dado que o cargo não vê vem `null`, com o nome do
+  campo em `ocultos`: `"ocultos": ["documento"]`. Assim a tela distingue "não tem" de "você não vê".
+- **Pessoa de tipo fora do alcance** responde `404` e não entra na lista nem no total. Contato e endereço sem
+  permissão respondem `403`.
+- **Dado escondido não vira pista.** Ordenar por ele dá `400`. Alterar a pessoa mandando o documento, o cargo ou a
+  participação que não se vê dá `403`; sem mandar, o que estava fica como estava. Cadastrar sócio exige ver a
+  participação, porque a regra dos 100% diria quanto os outros têm.
+- **O que ainda se percebe:** quem cadastra pessoas recebe `409` se o documento já existe naquele tipo. É o preço
+  de não deixar cadastrar a mesma pessoa duas vezes.
+- **Cada empresa tem os seus cargos.** Ela nasce com três (ADMINISTRADOR, OPERADOR e CONSULTA) e cria quantos
+  quiser em "Usuários e cargos", cada um com as suas liberações. O "Atendente" da empresa A pode ver o CPF e o da
+  B não: são cargos diferentes, e uma empresa não vê nem muda os da outra (`404`). Quem trabalha nas duas tem, em
+  cada uma, o cargo de lá.
+- **A regra é do cargo, não da pessoa.** Se só um empregado for diferente, crie um cargo para ele.
+- **Quem já usava o sistema** não perdeu nada: ao criar as permissões, o banco as deu, uma vez, a todo perfil que
+  já via pessoas. O administrador desmarca o que não quiser.
+
+**Dado novo que nem todos podem ver** (um faturamento, por exemplo): siga
+[a receita](como-atualizar-diagramas.md#dado-que-nem-todo-cargo-pode-ver).
 
 ### Rotas
 
@@ -614,7 +653,7 @@ regras).
 | Cifra alterada ou copiada de outra coluna direto no banco | `500`, sem conteúdo na resposta: a cifra autenticada não deixa devolver um valor adulterado |
 | Texto em claro gravado direto na coluna cifrada | recusado pelo banco (`CHECK`) |
 
-Os dois caminhos de revelar exigem a permissão `DADO_PESSOAL_REVELAR`, além de poder ler o registro.
+Revelar exige `DOCUMENTO_REVELAR` ou `CONTATO_REVELAR`, além de poder ver o dado mascarado.
 
 ## Contas de banco e transporte
 

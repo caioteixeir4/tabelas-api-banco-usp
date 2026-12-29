@@ -937,7 +937,7 @@
           "desc": "cada ação que a API protege (lista fixa; a API só lê)",
           "campos": [
             { "n": "ID", "t": "NUMBER", "pk": true, "ident": true },
-            { "n": "CODIGO", "t": "VARCHAR2(60)", "uq": true, "nota": "EMPRESA_LER, EMPRESA_ALTERAR, FILIAL_LER, FILIAL_GERENCIAR, PESSOA_LER, PESSOA_GERENCIAR, DADO_PESSOAL_REVELAR, USUARIO_GERENCIAR, PERFIL_GERENCIAR. A lista nasce com o código da API." },
+            { "n": "CODIGO", "t": "VARCHAR2(60)", "uq": true, "nota": "EMPRESA_LER, EMPRESA_ALTERAR, FILIAL_LER, FILIAL_GERENCIAR, PESSOA_LER, PESSOA_GERENCIAR; uma por dado das pessoas: PESSOA_DOCUMENTO_LER, PESSOA_CONTATO_LER, PESSOA_ENDERECO_LER, PESSOA_FUNCAO_LER; uma por tipo: TIPO_CLIENTE, TIPO_COLABORADOR, TIPO_SOCIO, TIPO_FORNECEDOR; DOCUMENTO_REVELAR, CONTATO_REVELAR; USUARIO_GERENCIAR, PERFIL_GERENCIAR. A lista nasce com o código da API." },
             { "n": "DESCRICAO", "t": "VARCHAR2(200 CHAR)" },
             { "n": "EXCLUSIVA_ADMIN", "t": "BOOLEAN", "pad": "FALSE", "nota": "TRUE em USUARIO_GERENCIAR e PERFIL_GERENCIAR: o banco recusa colocá-las em outro perfil. É o que garante que só o administrador dá cargo." }
           ],

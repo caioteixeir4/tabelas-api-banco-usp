@@ -59,6 +59,22 @@ O que o teste **não** vê: se o texto e os fluxos ainda contam o que o código 
 O desenho 4 ou 5 de [`diagramas.md`](diagramas.md) só recebe o campo se ele ajudar a entender a tabela: ali
 ficam os principais, e a lista completa é a do HTML.
 
+## Dado que nem todo cargo pode ver
+
+Um campo sigiloso (faturamento, limite de crédito) precisa da sua própria permissão, para o administrador da
+empresa escolher quem o vê. Além do passo a passo do campo novo:
+
+1. **Permissão no banco:** uma linha na lista do `14_autorizacao.sql`, no `regras-banco-usp`, com a última coluna
+   em `NULL` (ninguém herda: só o administrador vê, até marcar em outro cargo). Reaplique o script à mão.
+2. **API:** a constante em `Permissoes`; em `VisaoDePessoas`, um método como `documento()`, o nome do campo em
+   `ocultos()` e a ordenação; em `PessoaResponse`, `visao.faturamento() ? pessoa.getFaturamento() : null`. Na
+   alteração, quem não vê o campo não pode mexer nele (`PessoaService.atualizar`).
+3. **Tela:** em `cadastros.js`, no `bff-banco-usp`, o texto em `TEXTO_DA_PERMISSAO`, o código em
+   `GRUPOS_DE_PERMISSAO` e em `DEPENDE_DE`.
+4. **Testes:** o `VisaoDePessoasApiTest` acusa o campo da resposta que ninguém classificou, e o
+   `Test-Autorizacao.ps1` tem a lista das permissões.
+5. **Documentação:** a tabela "O que cada cargo vê das pessoas", em [`api-e-regras.md`](api-e-regras.md).
+
 ## Tabela nova
 
 1. **Crie no banco**, no mesmo lugar do campo novo. Um cadastro também precisa entrar no filtro da equipe de

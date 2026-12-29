@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import br.com.kawashi.banco.compartilhado.cifra.CifraDeDados;
+import br.com.kawashi.banco.compartilhado.erros.AcessoNegadoException;
 import br.com.kawashi.banco.compartilhado.erros.ConflitoException;
 import br.com.kawashi.banco.compartilhado.erros.RecursoNaoEncontradoException;
 import br.com.kawashi.banco.compartilhado.erros.RegraDeNegocioException;
@@ -415,6 +416,30 @@ public class ServicoDeSenha {
         dispositivos.revogarTodos(usuarioId);
         avisos.aviso(usuarioId, "o app autenticador (2FA) foi DESLIGADO; os computadores de confiança foram esquecidos", ip);
         return true;
+    }
+
+    /**
+     * Perdeu o app autenticador: quem entrou com um codigo de recuperacao (escopo CADASTRAR_PASSKEY, e
+     * so ele) desliga o 2FA sem o codigo do app. Nao abre porta nova: essa sessao ja pode cadastrar uma
+     * passkey, que entra sem o app. O login pelo celular cai junto (o banco so o aceita com 2FA) e os
+     * computadores de confianca tambem. Administrador pode: no proximo login com senha, a sessao dele
+     * so serve para ativar o 2FA de novo.
+     */
+    @Transactional
+    public void perdeuOApp(Tokens.Sessao sessao, String ip) {
+        if (!"CADASTRAR_PASSKEY".equals(sessao.escopo())) {
+            throw new AcessoNegadoException("Use um código de recuperação",
+                    "Para desligar o app autenticador (2FA) sem o código dele, entre com um código de recuperação.");
+        }
+        long usuarioId = sessao.usuarioId();
+        if (!usuarios.credenciais(usuarioId).totpAtivo()) {
+            throw new RegraDeNegocioException("O app autenticador (2FA) já está desligado.");
+        }
+        jdbc.update("UPDATE " + schemas.login("USUARIO") + " SET TOTP_ATIVADO_EM = NULL, TOTP_SEGREDO_CIFRADO = NULL, TOTP_ULTIMO_PASSO = NULL,"
+                + " LOGIN_POR_TELEFONE = FALSE WHERE ID = ?", usuarioId);
+        dispositivos.revogarTodos(usuarioId);
+        avisos.aviso(usuarioId, "o app autenticador (2FA) foi DESLIGADO com um código de recuperação; o login pelo celular foi desligado "
+                + "e os computadores de confiança foram esquecidos", ip);
     }
 
     // ---- identificadores e computadores de confianca -----------------------------------------------

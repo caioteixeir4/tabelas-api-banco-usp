@@ -77,7 +77,7 @@ flowchart TB
 
 | Recurso | Endpoints |
 |---|---|
-| Login (senha e passkey) | sem token: `POST /api/auth/senha/login`, `POST /api/auth/senha/segundo-fator`, `POST /api/auth/senha/esqueci`, `POST /api/auth/senha/redefinir`, `POST /api/auth/passkey/login/opcoes`, `POST /api/auth/passkey/login`, `POST /api/auth/convite/opcoes`, `POST /api/auth/convite`, `POST /api/auth/convite/senha`, `POST /api/auth/recuperacao`. Com token: `GET /api/auth/eu`, `POST /api/auth/senha`, `POST /api/auth/confirmar/senha`, `POST /api/auth/2fa/iniciar`, `POST /api/auth/2fa/ativar`, `POST /api/auth/2fa/desativar`, `PUT /api/auth/identificadores`, `GET /api/auth/dispositivos`, `DELETE /api/auth/dispositivos/{id}`, `GET /api/auth/empresas`, `POST /api/auth/empresa`, `GET/POST /api/auth/passkeys`, `POST /api/auth/passkeys/opcoes`, `DELETE /api/auth/passkeys/{id}`, `POST /api/auth/codigos-de-recuperacao`, `POST /api/auth/logout`, `POST /api/auth/sair-de-todos`, `GET /api/auth/termos`, `POST /api/auth/termos/aceite`, `POST /api/auth/confirmar/opcoes`, `POST /api/auth/confirmar`, `GET /api/auth/convites-de-vinculo`, `POST /api/auth/convites-de-vinculo/{id}/aceitar`, `POST /api/auth/convites-de-vinculo/{id}/recusar` |
+| Login (senha e passkey) | sem token: `POST /api/auth/senha/login`, `POST /api/auth/senha/segundo-fator`, `POST /api/auth/senha/esqueci`, `POST /api/auth/senha/redefinir`, `POST /api/auth/passkey/login/opcoes`, `POST /api/auth/passkey/login`, `POST /api/auth/convite/opcoes`, `POST /api/auth/convite`, `POST /api/auth/convite/senha`, `POST /api/auth/recuperacao`. Com token: `GET /api/auth/eu`, `POST /api/auth/senha`, `POST /api/auth/confirmar/senha`, `POST /api/auth/2fa/iniciar`, `POST /api/auth/2fa/ativar`, `POST /api/auth/2fa/desativar`, `POST /api/auth/2fa/perdi`, `PUT /api/auth/identificadores`, `GET /api/auth/dispositivos`, `DELETE /api/auth/dispositivos/{id}`, `GET /api/auth/empresas`, `POST /api/auth/empresa`, `GET/POST /api/auth/passkeys`, `POST /api/auth/passkeys/opcoes`, `DELETE /api/auth/passkeys/{id}`, `POST /api/auth/codigos-de-recuperacao`, `POST /api/auth/logout`, `POST /api/auth/sair-de-todos`, `GET /api/auth/termos`, `POST /api/auth/termos/aceite`, `POST /api/auth/confirmar/opcoes`, `POST /api/auth/confirmar`, `GET /api/auth/convites-de-vinculo`, `POST /api/auth/convites-de-vinculo/{id}/aceitar`, `POST /api/auth/convites-de-vinculo/{id}/recusar` |
 | Empresa (a da sessão) | `GET /api/empresas` (só a da sessão; filtros `cnpj`, `razaoSocial`, `ativa`), `GET/PUT /api/empresas/{id}` |
 | Plataforma | `GET/POST /api/plataforma/empresas`, `POST /api/plataforma/empresas/{id}/inativar`, `.../reativar`, `DELETE /api/plataforma/empresas/{id}` |
 | Usuários e perfis (administrador) | `GET/POST /api/usuarios`, `POST/GET /api/usuarios/convites-de-vinculo`, `POST /api/usuarios/convites-de-vinculo/{id}/cancelar`, `PUT /api/usuarios/{id}/perfil`, `POST /api/usuarios/{id}/desativar`, `.../reativar`, `.../convite`, `GET /api/usuarios/historico`, `GET/POST /api/perfis`, `PUT /api/perfis/{id}/permissoes`, `GET /api/permissoes` |
@@ -221,7 +221,7 @@ As respostas de passkey (`credencial`) são o `PublicKeyCredential.toJSON()` do 
 | contador de assinaturas que volta (aparelho clonado) | `401`, e um `CONTADOR_SUSPEITO` no `LOG_SEGURANCA` |
 | `POST /api/auth/convite/opcoes` `{ "convite" }` | `200` com as opções de cadastro (`residentKey: required`, `attestation: none`, ES256 ou RS256). Convite inválido, usado ou vencido: `401` |
 | `POST /api/auth/convite` `{ "convite", "nome", "credencial" }` | `200` com o token e `codigosDeRecuperacao` (10, **mostrados uma única vez**). O convite deixa de valer. Se era um convite de recuperação, todas as sessões antigas caem |
-| `POST /api/auth/recuperacao` `{ "email", "codigo" }` | `200` com um token de escopo `CADASTRAR_PASSKEY`: só serve para ver e cadastrar passkeys, criar uma senha nova (`POST /api/auth/senha`), `logout` e `eu` (o resto dá `403`). O código deixa de valer e as outras sessões caem. Código aceito com ou sem traços, em qualquer caixa |
+| `POST /api/auth/recuperacao` `{ "email", "codigo" }` | `200` com um token de escopo `CADASTRAR_PASSKEY`: só serve para ver e cadastrar passkeys, criar uma senha nova (`POST /api/auth/senha`), desligar o 2FA de quem perdeu o app (`POST /api/auth/2fa/perdi`), `logout` e `eu` (o resto dá `403`). O código deixa de valer e as outras sessões caem. Código aceito com ou sem traços, em qualquer caixa |
 | 10 falhas do mesmo IP (ou do mesmo bloco /64 de IPv6) em 10 minutos (em qualquer cerimônia, inclusive a confirmação) | `429` com `Retry-After`: o IP (ou o bloco) fica bloqueado por 1 hora |
 
 O segredo do convite vai no **corpo**, nunca no caminho: o `LOG_ACESSO` grava o caminho.
@@ -332,8 +332,17 @@ resto dá `403` "Ative o 2FA". Ao ativar, a API emite um token `COMPLETO` novo e
 | `POST /api/auth/2fa/iniciar` | `200` `{ segredo, uri, qr }`: o segredo novo (ainda não vale), o `otpauth://` e a matriz do QR code |
 | `POST /api/auth/2fa/ativar` `{ "codigo" }` | `204` (ou `200` com o token novo, para a sessão `CONFIGURAR_2FA`). Código errado: `422` |
 | `POST /api/auth/2fa/desativar` `{ "codigo" }` | `204`, com um código atual. Recusado (`422`) para administrador e enquanto o login pelo celular estiver ligado |
+| `POST /api/auth/2fa/perdi` | `204`: desliga o 2FA sem o código do app, só na sessão de um código de recuperação (outra sessão: `403`; 2FA já desligado: `422`) |
 | `PUT /api/auth/identificadores` `{ "nomeUsuario", "celular", "loginPorCelular" }` | `200` com os identificadores. `null` = não mexe, `""` = tira. Nome de usuário ou celular que já é de outra conta: `409` |
 | `GET /api/auth/dispositivos`, `DELETE /api/auth/dispositivos/{id}` | os computadores de confiança `{ id, nome, ip, criadoEm, ultimoUsoEm, expiraEm }`; revogar um: `204` |
+
+**Perdeu o app autenticador.** Desligar o 2FA pede um código do app, e quem o perdeu não tem como dar. A
+saída é o código de recuperação: a sessão que ele abre (escopo `CADASTRAR_PASSKEY`) pode chamar
+`POST /api/auth/2fa/perdi`. Isso não abre porta nova, porque essa sessão já podia cadastrar uma passkey,
+que entra sem o app. Junto caem o login pelo celular (o banco só o aceita com 2FA) e os computadores de
+confiança; o dono recebe um aviso por e-mail e o banco grava `TOTP_DESATIVADO` no `LOG_SEGURANCA`. Só
+usar o código de recuperação não mexe no 2FA. O administrador também pode, mas no próximo login com
+senha a sessão dele só serve para ativar o 2FA de novo.
 
 **Desafio do segundo passo.** É uma linha de `DESAFIO` com a finalidade `SEGUNDO_FATOR`, presa ao
 usuário, de uso único e com a validade de `DESAFIO_MINUTOS`. A senha não é guardada entre os dois
@@ -472,7 +481,7 @@ fazem e cria perfis novos; as permissões exclusivas não vão para eles.
 | `GET /api/perfis`, `GET /api/permissoes` | administrador | perfis da empresa com as permissões de cada um; a lista de permissões |
 | `POST /api/perfis` `{ "nome", "descricao", "permissoes" }` | administrador | `201`. Nome repetido: `409`; permissão exclusiva ou desconhecida: `422` |
 | `PUT /api/perfis/{id}/permissoes` `{ "permissoes" }` | administrador | `204`: o perfil fica com exatamente essas (as que saem são desativadas). ADMINISTRADOR ou permissão exclusiva: `422` |
-| `POST /api/plataforma/empresas` | administrador da plataforma | `201` `{ empresaId, usuarioId, convite }`: a empresa, os perfis padrão, a pessoa e o usuário do primeiro administrador, o vínculo e o convite, numa transação só |
+| `POST /api/plataforma/empresas` | administrador da plataforma | `201` `{ empresaId, usuarioId, enviadoPara }`: a empresa, os perfis padrão, a pessoa e o usuário do primeiro administrador, o vínculo e o convite, numa transação só. O segredo do convite vai só para o e-mail do administrador novo |
 | `GET /api/plataforma/empresas`, `POST .../{id}/inativar`, `.../reativar`, `DELETE .../{id}` | administrador da plataforma | todas as empresas; inativar e reativar. Excluir só empresa sem filiais, pessoas e perfis (`409` senão: se inativa) |
 
 O **administrador da plataforma** (tabela `ADMIN_PLATAFORMA`) é a equipe da Kawashi. Ele **não
@@ -535,7 +544,7 @@ regras).
 | Cifra alterada ou copiada de outra coluna direto no banco | `500`, sem conteúdo na resposta: a cifra autenticada não deixa devolver um valor adulterado |
 | Texto em claro gravado direto na coluna cifrada | recusado pelo banco (`CHECK`) |
 
-Quando a autorização existir, os dois caminhos de revelar ganham uma permissão própria.
+Os dois caminhos de revelar exigem a permissão `DADO_PESSOAL_REVELAR`, além de poder ler o registro.
 
 ## Contas de banco e transporte
 
@@ -728,9 +737,9 @@ computador.
 ## Limitações conhecidas
 
 - **`@Size` conta unidades UTF-16**, não pontos de código: um emoji vale 2. É o lado seguro.
-- **Não há como dar acesso a um usuário de outra empresa pela API.** O administrador só cria
-  usuários para pessoas da própria empresa; ligar um usuário que já existe a outra empresa é pelo
-  script (`criar-usuario.ps1 -Vincular`).
+- **Perdeu o app autenticador, os códigos de recuperação e a passkey:** o administrador da empresa (ou a
+  equipe da plataforma) manda um convite novo; aceito com senha, ele abre uma sessão e entrega códigos
+  novos, e um deles serve para desligar o 2FA (ver "Perdeu o app autenticador").
 - **O log de alteração não guarda o valor antigo nem o novo**, só que o registro mudou. Guardar os
   valores levaria dado pessoal (CPF, nome) para o log.
 - **Os testes que gravam de verdade deixam linhas de log** no ambiente de teste, porque a API não

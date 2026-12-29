@@ -313,6 +313,13 @@ public class AutenticacaoController {
         return ResponseEntity.noContent().build();
     }
 
+    /** Perdeu o app autenticador: so com a sessao de um codigo de recuperacao (senao 403). */
+    @PostMapping("/2fa/perdi")
+    public ResponseEntity<Void> perdiO2fa(HttpServletRequest requisicao) {
+        senhas.perdeuOApp(sessao(requisicao), FiltroDoBff.ipDoCliente(requisicao));
+        return ResponseEntity.noContent().build();
+    }
+
     @org.springframework.web.bind.annotation.PutMapping("/identificadores")
     public Usuarios.Identificadores mudarIdentificadores(@Valid @RequestBody NovosIdentificadores pedido, HttpServletRequest requisicao) {
         return senhas.mudarIdentificadores(sessao(requisicao), pedido.nomeUsuario(), pedido.celular(), pedido.loginPorCelular(),

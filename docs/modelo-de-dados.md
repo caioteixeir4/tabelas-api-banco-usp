@@ -95,7 +95,8 @@ também pode entrar com **senha** (e 2FA): ver "Login por senha e 2FA", abaixo.
   senha, nunca para cadastrar passkey ou aceitar convite.
 - **`CODIGO_RECUPERACAO`**: 10 códigos de uso único, entregues ao aceitar o convite (e quando a
   pessoa pede novos, o que revoga os anteriores). Servem para quem perdeu os aparelhos (ou a senha): o
-  código dá um token que **só** permite cadastrar uma passkey nova ou criar uma senha nova. Só o
+  código dá um token que **só** permite cadastrar uma passkey nova, criar uma senha nova ou desligar o
+  2FA de quem perdeu o app. Só o
   SHA-256 fica no banco.
 - **`PARAMETRO_SEGURANCA`**: os números das regras (duração do token, limite de sessões, de falhas por
   IP, validade do convite...). A API só lê; mudança feita no banco vai sozinha para o `LOG_SEGURANCA`,
@@ -320,6 +321,7 @@ mostra que ela precisa (2FA, bloqueio por conta, hash lento). As colunas e a tab
 | Código repetido | `TOTP_ULTIMO_PASSO`, gravado com `UPDATE` condicional | O mesmo código nunca vale duas vezes, nem com dois pedidos ao mesmo tempo. O relógio é o do banco. |
 | Computador de confiança | `DISPOSITIVO_CONFIAVEL`, 30 dias, só o SHA-256 do segredo `kwd_`; o segredo num cookie `HttpOnly` do BFF | Para não pedir o código a cada login no computador de sempre. Dispensa só o código, e só para a mesma conta. Cai tudo ao trocar a senha, desligar o 2FA ou "sair de todos os aparelhos". |
 | Esqueci minha senha | convite `REDEFINIR_SENHA` (60 min, no máximo um por minuto), só para conta que já tem senha; com 2FA, pede o código | Numa conta só com passkey, o e-mail viraria um jeito de contornar a passkey. Redefinir derruba todas as sessões e os computadores de confiança. O link não cadastra passkey nem aceita convite. |
+| Perdeu o app autenticador | desliga o 2FA com um código de recuperação (`POST /api/auth/2fa/perdi`) | Sem isso, quem não tem passkey ficava trancado para fora. O código de recuperação já permitia cadastrar uma passkey, que entra sem o app: não é uma porta nova. O administrador tem de ativar o 2FA de novo ao entrar. |
 | Trocar a senha | pede a atual (ou confirmação recente, para quem só tinha passkey) | Uma sessão roubada não troca a senha. As outras sessões caem e o dono é avisado. |
 
 **O que o banco garante** (passo 20, provado no teste caixa-preta `Test-LoginPorSenha.ps1`): o formato
@@ -534,7 +536,7 @@ fora, porque precisam de busca e ordenação.
 **Camada 3, como funciona.** As respostas mostram `***.982.247-**`, `f***@exemplo.com.br`,
 `(11) *****-4321`. O valor inteiro só sai por `GET /api/pessoas/{id}/documento` e
 `GET /api/contatos/{id}/valor`, que ficam no `LOG_ACESSO`: dá para responder "quem viu o documento de
-quem, e quando". Quando a autorização existir, esses caminhos ganham uma permissão própria. Para não
+quem, e quando". Esses caminhos exigem a permissão `DADO_PESSOAL_REVELAR`. Para não
 obrigar quem só tem a máscara a conhecer o valor inteiro, a atualização aceita a máscara devolvida
 como "não mexa no valor"; a máscara de outro valor é recusada, e no cadastro valor mascarado não vale.
 

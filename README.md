@@ -71,7 +71,7 @@ schemas protegidos e o Vault montados pelo `regras-banco-usp`. O que liga cada p
   administrador** que entra com senha. Há "confiar neste computador" por 30 dias (cookie `HttpOnly` do
   BFF, só o hash no banco), bloqueio da senha da conta depois de 5 erros em 15 minutos (além do bloqueio
   por IP), "esqueci minha senha" por e-mail (só para quem já tem senha) e a mesma resposta para conta
-  inexistente e senha errada. Detalhes em "Login por senha", em
+  inexistente e senha errada. Quem perde o app autenticador o desliga com um código de recuperação. Detalhes em "Login por senha", em
   [`docs/api-e-regras.md`](docs/api-e-regras.md).
 - **A API só atende o BFF** ([`bff-banco-usp`](https://github.com/caioteixeir4/bff-banco-usp), o servidor do site): todo pedido
   precisa de um segredo compartilhado. O token nunca chega ao navegador; ele fica guardado no BFF, e o
@@ -131,7 +131,7 @@ Documentação:
 
 Ainda não implementado:
 
-1. Os itens de segurança listados em "Pendências".
+1. Os itens listados em "Pendências".
 
 ## Rodando
 
@@ -278,7 +278,7 @@ proxy) e chamam os endpoints por MockMvc. Cada teste roda numa transação que �
 então não sobra dado no banco e os testes não interferem entre si. Os documentos usados são
 CNPJ/CPF válidos e aleatórios (`GeradorDeDocumentos`), nunca reais.
 
-A suíte tem **212 testes** (última execução de `mvn clean test`, 25/11/2026, todos passando). Toda
+A suíte tem **214 testes** (última execução de `mvn clean package`, 28/12/2026, todos passando). Toda
 chamada à API nos testes finge vir do BFF (`testes/Api` manda o segredo de teste e um IP de navegador)
 e vai com token: `testes/UsuarioDeTeste` cria a empresa, os perfis, o usuário e o vínculo de
 ADMINISTRADOR (dentro da transação do teste, que é desfeita) e emite o token preso à empresa. Cada
@@ -311,7 +311,7 @@ e os testes foram reescritos mais densos, vários casos por teste.
 | `IpsTest` (IPv4 inteiro, IPv6 pelo bloco /64, IPv4 dentro de IPv6; sem banco e sem DNS) | 3 |
 | `ConviteDeVinculoApiTest` (o convidado aceita e fica registrado quem convidou, quando, de qual IP, com o acesso apontando para o convite e os dois logs; só o convidado responde, recusa e cancelamento não dão acesso; resposta sempre igual e confirmação com passkey exigida) | 3 |
 | `DadosPessoaisCifradosTest` (o que fica na tabela, unicidade pela impressão digital, máscara, revelar com rastro, cifra adulterada por fora) | 13 |
-| `login/SenhaApiTest` (convite com senha, senha fraca recusada; link de redefinir não cadastra passkey; entra pelo e-mail, pelo nome de usuário e, com 2FA e a opção ligada, pelo celular; a mesma recusa para conta inexistente, senha errada e conta sem senha; erros repetidos bloqueiam a senha da conta mesmo vindo de IPs diferentes; nome de usuário que é o nome, só números ou repetido; 2FA: código errado dá outra chance, o mesmo código não vale duas vezes; computador de confiança só para a própria conta; administrador sem 2FA só ativa o 2FA; desligar o 2FA com um código atual; esqueci só para quem tem senha, redefinir derruba tudo e pede o código com 2FA; trocar a senha pede a atual e derruba as outras sessões; operação sensível confirmada com a senha) | 17 |
+| `login/SenhaApiTest` (convite com senha, senha fraca recusada; link de redefinir não cadastra passkey; entra pelo e-mail, pelo nome de usuário e, com 2FA e a opção ligada, pelo celular; a mesma recusa para conta inexistente, senha errada e conta sem senha; erros repetidos bloqueiam a senha da conta mesmo vindo de IPs diferentes; nome de usuário que é o nome, só números ou repetido; 2FA: código errado dá outra chance, o mesmo código não vale duas vezes; computador de confiança só para a própria conta; administrador sem 2FA só ativa o 2FA; desligar o 2FA com um código atual; quem perdeu o app o desliga só com um código de recuperação, e o administrador tem de ativar de novo; esqueci só para quem tem senha, redefinir derruba tudo e pede o código com 2FA; trocar a senha pede a atual e derruba as outras sessões; operação sensível confirmada com a senha) | 19 |
 | `login/SenhasETotpTest` (Argon2id com sal aleatório, senha fraca, nome de usuário que é o nome, celular com o código do país, TOTP contra os vetores da RFC 6238, um passo de cada lado e passo já usado, QR code como matriz de 0 e 1; sem banco) | 7 |
 
 Cada correção da revisão foi conferida quebrando o código de propósito: sete mutações (convite liberado para quem tem outra empresa, convites pendentes que não vencem, validação que ignora a empresa inativa, inativar sem revogar, revelar sem exigir leitura, conferência liberada fora de um pedido, caminho torto aceito), e cada uma derrubou o teste certo. A primeira versão do teste de "fora de um pedido" não pegava a mutação (o Spring põe um pedido falso na thread do teste); ele passou a rodar numa thread nova.
@@ -390,9 +390,10 @@ depois disso, gere um convite novo (`criar-usuario.ps1 -UsuarioId 108`) e o rote
 
 ## Pendências
 
-- **Complementos do login** (ver "O que vem a seguir").
+- **Login por localização suspeita** ainda não existe, e o job de limpeza ainda não apaga os
+  computadores de confiança vencidos.
 - **O log de alteração não guarda o valor antigo nem o novo**, só que o registro mudou.
-- Empacotamento (Dockerfile). A integração contínua (`.github/workflows/testes.yml`) compila tudo e
+- **Integração contínua sem o Oracle:** o `.github/workflows/testes.yml` compila tudo e
   roda os testes que não precisam do Oracle; os de integração rodam na máquina de desenvolvimento.
 - **Proxy reverso:** atrás de um, o BFF precisa de `FORWARD_HEADERS=native` para mandar o IP real (ele
   avisa no log se recebe `X-Forwarded-For` sem isso).

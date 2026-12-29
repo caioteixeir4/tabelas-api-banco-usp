@@ -22,7 +22,8 @@ import jakarta.servlet.http.HttpServletResponse;
  *       recusado. (Quem manda o cabecalho e o BFF; o navegador nem ve o token.)</li>
  *   <li>token ausente, malformado, inexistente, vencido ou revogado recebem a MESMA resposta 401;</li>
  *   <li>token de escopo CADASTRAR_PASSKEY (veio de um codigo de recuperacao) so serve para cadastrar
- *       uma passkey nova, ver as passkeys, sair e ver a propria sessao: o resto da 403.</li>
+ *       uma passkey nova ou definir uma senha, desligar o 2FA de quem perdeu o app, ver as passkeys,
+ *       sair e ver a propria sessao: o resto da 403.</li>
  * </ul>
  * Roda depois do registro de acesso, da checagem de HTTPS e da checagem do BFF.
  */
@@ -35,9 +36,9 @@ public class AutenticacaoFilter extends OncePerRequestFilter {
             "/api/auth/convite/opcoes", "/api/auth/convite", "/api/auth/recuperacao",
             "/api/auth/senha/login", "/api/auth/senha/segundo-fator", "/api/auth/senha/esqueci", "/api/auth/senha/redefinir",
             "/api/auth/convite/senha");
-    /** Quem entrou com codigo de recuperacao: cadastra uma passkey nova OU define uma senha nova. */
+    /** Quem entrou com codigo de recuperacao: cadastra uma passkey nova OU define uma senha nova (e desliga o 2FA, se perdeu o app). */
     private static final Set<String> PERMITIDOS_SO_PARA_CADASTRAR = Set.of("/api/auth/passkeys", "/api/auth/passkeys/opcoes",
-            "/api/auth/logout", "/api/auth/eu", "/api/auth/senha");
+            "/api/auth/logout", "/api/auth/eu", "/api/auth/senha", "/api/auth/2fa/perdi");
     /** Administrador que entrou com senha e ainda nao tem 2FA: so ativa o 2FA (e le os termos). */
     private static final Set<String> PERMITIDOS_SO_PARA_2FA = Set.of("/api/auth/2fa/iniciar", "/api/auth/2fa/ativar",
             "/api/auth/logout", "/api/auth/eu", "/api/auth/termos", "/api/auth/termos/aceite");

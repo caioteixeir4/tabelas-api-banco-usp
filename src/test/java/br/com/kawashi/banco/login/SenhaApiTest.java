@@ -267,6 +267,57 @@ class SenhaApiTest {
         entrar(c.email(), SENHA).andExpect(jsonPath("$.token").exists());
     }
 
+    @Test
+    void quemPerdeuOAppDesligaO2faComCodigoDeRecuperacao() throws Exception {
+        Conta c = contaComSenha("OPERADOR");
+        String celular = "(11) 9" + (10_000_000 + ThreadLocalRandom.current().nextInt(89_999_999));
+        String segredo = ativar2fa(c);
+        identificadores(c.token(), "{\"celular\":\"" + celular + "\",\"loginPorCelular\":true}").andExpect(status().isOk());
+        String dispositivo = JsonPath.read(corpo(segundoFator(desafioDoLogin(c), codigoNovo(c, segredo), true).andExpect(status().isOk())),
+                "$.dispositivo");
+        List<String> codigos = JsonPath.read(corpo(chamar(post("/api/auth/codigos-de-recuperacao"), c.token()).andExpect(status().isOk())),
+                "$.codigos");
+        // A sessao normal, mesmo confirmada, nao desliga o 2FA sem o codigo do app.
+        chamar(post("/api/auth/2fa/perdi"), c.token()).andExpect(status().isForbidden());
+        chamar(post("/api/auth/2fa/perdi"), null).andExpect(status().isUnauthorized());
+
+        String token = recuperar(c, codigos.get(0));
+        entrar(c.email(), SENHA).andExpect(jsonPath("$.segundoFator").value(true));  // recuperar, sozinho, nao mexe no 2FA
+        chamar(post("/api/auth/2fa/perdi"), token).andExpect(status().isNoContent());
+        chamar(post("/api/auth/2fa/perdi"), token).andExpect(status().isUnprocessableEntity());
+        chamar(get("/api/auth/eu"), token).andExpect(status().isOk()).andExpect(jsonPath("$.conta.doisFatores").value(false))
+                .andExpect(jsonPath("$.conta.loginPorCelular").value(false));
+        assertThat(eventos(c.usuarioId())).contains("TOTP_DESATIVADO", "DISPOSITIVO_REVOGADO");
+        assertThat(correio.para(c.email())).anyMatch(m -> m.texto().contains("DESLIGADO com um código de recuperação"));
+
+        // A mesma sessao ainda cria a senha nova, e com ela a pessoa entra sem o app.
+        postar("/api/auth/senha", "{\"nova\":\"" + OUTRA_SENHA + "\"}", token).andExpect(status().isNoContent());
+        entrar(c.email(), OUTRA_SENHA).andExpect(status().isOk()).andExpect(jsonPath("$.escopo").value("COMPLETO"));
+        entrar(celular, OUTRA_SENHA).andExpect(status().isUnauthorized());
+        // Ligado de novo (outro app), o computador de antes nao dispensa o codigo.
+        String nova = JsonPath.read(corpo(entrar(c.email(), OUTRA_SENHA)), "$.token");
+        ativar2fa(new Conta(c.usuarioId(), c.email(), nova, c.criado()));
+        chamar(post("/api/auth/senha/login").header(DispositivosConfiaveis.CABECALHO, dispositivo).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"identificador\":\"" + c.email() + "\",\"senha\":\"" + OUTRA_SENHA + "\"}"), null)
+                .andExpect(jsonPath("$.segundoFator").value(true));
+    }
+
+    @Test
+    void administradorQuePerdeuOAppPrecisaAtivarO2faDeNovo() throws Exception {
+        UsuarioDeTeste.Criado u = usuarios.novo("ADMINISTRADOR");
+        String r = corpo(postar("/api/auth/convite/senha", "{\"convite\":\"" + u.convite() + "\",\"senha\":\"" + SENHA + "\"}", null)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.escopo").value("CONFIGURAR_2FA")));
+        Conta admin = new Conta(u.usuarioId(), u.email(), JsonPath.read(r, "$.token"), u);
+        String segredo = JsonPath.read(corpo(chamar(post("/api/auth/2fa/iniciar"), admin.token()).andExpect(status().isOk())), "$.segredo");
+        // A sessao de ativar o 2FA tambem nao serve para "perdi o app".
+        chamar(post("/api/auth/2fa/perdi"), admin.token()).andExpect(status().isForbidden());
+        postar("/api/auth/2fa/ativar", "{\"codigo\":\"" + codigoNovo(admin, segredo) + "\"}", admin.token()).andExpect(status().isOk());
+
+        String token = recuperar(admin, JsonPath.<List<String>>read(r, "$.codigosDeRecuperacao").get(0));
+        chamar(post("/api/auth/2fa/perdi"), token).andExpect(status().isNoContent());
+        entrar(admin.email(), SENHA).andExpect(status().isOk()).andExpect(jsonPath("$.escopo").value("CONFIGURAR_2FA"));
+    }
+
     // ---- esqueci / redefinir --------------------------------------------------------------------------
 
     @Test
@@ -369,6 +420,12 @@ class SenhaApiTest {
     private long passoAtual() {
         return jdbc.queryForObject("SELECT ROUND((CAST(SYS_EXTRACT_UTC(SYSTIMESTAMP) AS DATE) - DATE '1970-01-01') * 86400) FROM DUAL",
                 Long.class) / 30;
+    }
+
+    /** Entra com um codigo de recuperacao e devolve o token (escopo CADASTRAR_PASSKEY). */
+    private String recuperar(Conta c, String codigo) throws Exception {
+        return JsonPath.read(corpo(postar("/api/auth/recuperacao", "{\"email\":\"" + c.email() + "\",\"codigo\":\"" + codigo + "\"}", null)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.escopo").value("CADASTRAR_PASSKEY"))), "$.token");
     }
 
     private String desafioDoLogin(Conta c) throws Exception {

@@ -230,7 +230,7 @@
      ===================================================================================== -->
 <script id="modelo" type="application/json">
 {
-  "estado": "Cadastros, logs, cadastro de contas, o login por passkey e a autorização multiempresa (perfis, permissões, vínculos, administrador da plataforma) e o aceite dos termos de uso e da política de privacidade existem no Oracle, conferidos campo a campo em 23/11/2026. Não há senha de usuário. CPF, e-mail e telefone são gravados cifrados.",
+  "estado": "Cadastros, logs, cadastro de contas, o login (senha com 2FA, ou passkey) e a autorização multiempresa (perfis, permissões, vínculos, administrador da plataforma) e o aceite dos termos de uso e da política de privacidade existem no Oracle. Da senha, o banco guarda só o hash Argon2id. CPF, e-mail e telefone são gravados cifrados.",
   "esquemas": {
     "padrao": { "rotulo": "KAWASHI_ENV_<AMB>", "nome": "cadastros" },
     "login": { "rotulo": "KAWASHI_ENV_<AMB>_LOGIN", "nome": "login e autorização: usuário, passkeys, perfis, vínculos" },
@@ -686,7 +686,7 @@
             { "n": "USUARIO_ID", "t": "NUMBER", "fk": { "t": "USUARIO", "c": "ID" } },
             { "n": "PASSKEY_ID", "t": "NUMBER", "nulo": true, "fk": { "t": "PASSKEY", "c": "ID" }, "nota": "Com qual passkey entrou (vazio quando entrou com código de recuperação). Remover a passkey derruba as sessões dela." },
             { "n": "TOKEN_HASH", "t": "VARCHAR2(64)", "uq": true, "nota": "SHA-256 do token. O token é OPACO ('kw_' + 32 bytes aleatórios), não JWT: pode ser cortado na hora e não há chave de assinatura que, vazada, permita forjar acesso. Ele fica guardado no BFF e só circula entre o BFF e a API." },
-            { "n": "ESCOPO", "t": "VARCHAR2(20)", "pad": "'COMPLETO'", "nota": "'COMPLETO', 'CADASTRAR_PASSKEY' (entrou com código de recuperação: só serve para cadastrar passkey ou criar senha, sair e ver a própria sessão; o resto dá 403) ou 'CONFIGURAR_2FA' (administrador que entrou com senha e ainda não tem 2FA: só ativa o 2FA, lê os termos e sai)." },
+            { "n": "ESCOPO", "t": "VARCHAR2(20)", "pad": "'COMPLETO'", "nota": "'COMPLETO', 'CADASTRAR_PASSKEY' (entrou com código de recuperação: só serve para cadastrar passkey, criar senha ou desligar o 2FA de quem perdeu o app, sair e ver a própria sessão; o resto dá 403) ou 'CONFIGURAR_2FA' (administrador que entrou com senha e ainda não tem 2FA: só ativa o 2FA, lê os termos e sai)." },
             { "n": "CRIADO_EM", "t": "TIMESTAMP(6)", "pad": "SYS_EXTRACT_UTC(SYSTIMESTAMP)" },
             { "n": "ULTIMO_USO_EM", "t": "TIMESTAMP(6)", "pad": "SYS_EXTRACT_UTC(SYSTIMESTAMP)", "nota": "Gravado no máximo uma vez por minuto, junto com a renovação." },
             { "n": "EXPIRA_EM", "t": "TIMESTAMP(6)", "nota": "Deslizante: cada uso empurra para 15 minutos à frente, nunca além do teto." },
@@ -1128,23 +1128,23 @@
   "abertas": [
     "Feito (etapa 1): cadastros em torno de PESSOA e logs da aplicação, com a API e os testes.",
     "Feito (etapa 2): endurecimento. A API usa duas contas de banco (a que atende os pedidos não cria, altera nem apaga tabela), HTTPS obrigatório, e o log ganhou uma âncora no Vault que denuncia até o DBA que recalcula a corrente.",
-    "Feito (etapa 3): login só por passkey (20/11/2026, no lugar da senha). A conta nasce de um convite de uso único, a pessoa cadastra a passkey e recebe 10 códigos de recuperação; token opaco (15 min deslizantes, teto de 8 h, até 3 sessões) guardado no BFF, nunca no navegador; bloqueio do IP (10 falhas em 10 min, 1 h); a API só atende o BFF.",
-    "Feito (23/11/2026): criação de usuário pela API (pelo administrador, com a autorização) e aceite versionado dos termos de uso e da política de privacidade (TERMO e ACEITE_TERMO). Falta do login: confirmação de e-mail.",
-    "Depois (etapa 4): autorização por perfil e por empresa.",
+    "Feito (etapa 3): login por passkey (20/11/2026) e, ao lado dela, por senha com 2FA (25/11/2026). A conta nasce de um convite de uso único, a pessoa cadastra a passkey ou cria uma senha e recebe 10 códigos de recuperação; token opaco (15 min deslizantes, teto de 8 h, até 3 sessões) guardado no BFF, nunca no navegador; bloqueio do IP (10 falhas em 10 min, 1 h); a API só atende o BFF.",
+    "Feito (23/11/2026): criação de usuário pela API (pelo administrador, com a autorização) e aceite versionado dos termos de uso e da política de privacidade (TERMO e ACEITE_TERMO). Em 24/11/2026, o convite por e-mail, que confirma o e-mail.",
+    "Feito (etapa 4, 23/11/2026): autorização por perfil e por empresa; em 24/11/2026, o convite de vínculo.",
     "Feito (criptografia, pela LGPD): três camadas. O disco do banco é cifrado (TDE), a API cifra CPF, e-mail e telefone antes de gravar, e as respostas saem mascaradas (o valor inteiro só pelo caminho de revelar, que fica no log de acesso).",
     "Feito (cadastro de contas): toda conta criada pelos scripts (pessoa, API, administrador) entra em SYS.KAWASHI_CONTA com perfil e cargo; o painel mostra as liberações e a situação da senha contra o limite de 90 dias.",
     "Decidido (18/11/2026): os números mais rígidos do login, em PARAMETRO_SEGURANCA. A API só lê a tabela; mudar um número direto no banco fica registrado no LOG_SEGURANCA."
   ],
   "semTabela": [
-    "Senha com argon2id (ou bcrypt), nunca SHA puro; mínimo de 12 caracteres e recusa de senhas conhecidas de vazamentos.",
+    "Senha com Argon2id; mínimo de 10 caracteres e recusa das senhas mais comuns e das que contêm o nome ou o e-mail.",
     "A mesma resposta para \"e-mail não existe\" e \"senha errada\", para ninguém descobrir quais e-mails têm conta.",
-    "Atraso crescente a cada erro de senha, além do bloqueio.",
+    "Quem perdeu o app autenticador desliga o 2FA só com um código de recuperação; o administrador tem de ativá-lo de novo.",
     "Troca de senha derruba todas as sessões (preenche REVOGADO_EM dos tokens).",
-    "Aviso por e-mail em login suspeito, aparelho novo, troca de senha e ativação ou remoção do 2FA.",
-    "Token só por HTTPS, enviado no cabeçalho ou em cookie HttpOnly + Secure + SameSite.",
-    "A chave que cifra a semente do 2FA fica no Vault, não no banco nem no código.",
-    "Permissão por schema: no LOG a conta de execução da API só insere (não altera nem apaga), então nem a própria API consegue adulterar o histórico. No SESSAO ela pode apagar, porque ali tudo vence.",
-    "Limpeza periódica: tokens expirados e tentativas de login antigas são apagados por um job."
+    "Aviso por e-mail em passkey nova ou removida, troca de senha, senha bloqueada e ativação ou remoção do 2FA.",
+    "Token só entre o BFF e a API, no cabeçalho; o navegador tem apenas o cookie de sessão HttpOnly + Secure + SameSite.",
+    "A chave que cifra a semente do 2FA fica com a API (variável de ambiente ou Vault), nunca no banco nem no código.",
+    "Permissão por schema: no LOG a conta de execução da API só insere (não altera nem apaga), então nem a própria API consegue adulterar o histórico. No SESSAO ela também não apaga: quem apaga o vencido é um job do banco.",
+    "Limpeza periódica: tokens, desafios e bloqueios de IP vencidos são apagados por um job."
   ]
 }
 </script>

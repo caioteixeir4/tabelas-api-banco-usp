@@ -1,5 +1,6 @@
 # Integracao continua da API: a cada push e pull request, compila TUDO (codigo e testes) e roda os
-# testes que nao precisam do Oracle (documentos, cifra, tratamento de erros, leitura de segredos do Vault). Os testes de
+# testes que nao precisam do Oracle (documentos, cifra, tratamento de erros, leitura de segredos do Vault,
+# diagramas). Os testes de
 # integracao (@IntegracaoApi) precisam do banco e do Vault do repositorio regras-banco-usp, com
 # segredos que nao vao para o GitHub: rodam na maquina de desenvolvimento (mvn test).
 # Tambem recusa arquivo de segredo versionado por engano.
@@ -33,4 +34,4 @@ jobs:
           cache: maven
 
       - name: Compila e roda os testes sem banco
-        run: mvn -B -ntp test -Dtest='CifraDeDadosTest,DocumentosTest,TratadorDeErrosTest,SegredosDoVaultTest,IpsTest' -Dsurefire.failIfNoSpecifiedTests=false
+        run: mvn -B -ntp test -Dtest='CifraDeDadosTest,DocumentosTest,TratadorDeErrosTest,SegredosDoVaultTest,IpsTest,DiagramasTest' -Dsurefire.failIfNoSpecifiedTests=false

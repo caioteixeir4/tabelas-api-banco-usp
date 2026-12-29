@@ -253,6 +253,9 @@ class SenhaApiTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.escopo").value("COMPLETO"))), "$.token");
         chamar(get("/api/auth/empresas"), token).andExpect(status().isUnauthorized());
         chamar(get("/api/auth/empresas"), novo).andExpect(status().isOk());
+        // E a mesma sessao: o teto de 8 horas continua contando do login.
+        assertThat(jdbc.queryForObject("SELECT COUNT(DISTINCT EXPIRA_ABSOLUTO_EM) FROM " + schemas.sessao("TOKEN")
+                + " WHERE TOKEN_HASH IN (?, ?)", Integer.class, Tokens.hash(token), Tokens.hash(novo))).isEqualTo(1);
         // Administrador nao desliga o 2FA.
         postar("/api/auth/2fa/desativar", "{\"codigo\":\"" + codigoNovo(admin, segredo) + "\"}", novo).andExpect(status().isUnprocessableEntity());
     }

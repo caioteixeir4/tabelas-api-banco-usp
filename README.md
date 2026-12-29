@@ -20,27 +20,44 @@ vizinho pelo que está descrito aqui; os detalhes ficam no README de cada um.
 | [`tabelas-api-banco-usp`](https://github.com/caioteixeir4/tabelas-api-banco-usp) | As **tabelas de negócio** (empresa, filial, pessoa, contato, endereço) e a **API REST**: regras de negócio, cifra dos dados pessoais, login (senha com 2FA, ou passkey) e emissão do token. Define **o que existe dentro dos schemas e como se usa**. | Contas do banco, tela; não atende o navegador |
 | [`bff-banco-usp`](https://github.com/caioteixeir4/bff-banco-usp) | O **site** e o servidor dele (BFF): as páginas, o cookie de sessão e a guarda do token, que nunca chega ao navegador. Repassa à API só o que o site usa. | Regra de negócio, acesso ao banco |
 
+**Legenda das cores**, a mesma em todos os desenhos do projeto ([explicação completa](docs/diagramas.md#como-ler-os-desenhos)):
+
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#eef2f7", "primaryBorderColor": "#5d6b7c", "primaryTextColor": "#10161d", "textColor": "#10161d", "titleColor": "#10161d", "tertiaryColor": "#ffffff", "tertiaryTextColor": "#10161d", "lineColor": "#7d8ca0", "edgeLabelBackground": "#eef2f7", "clusterBkg": "#f6f8fb", "clusterBorder": "#9aa8b8", "actorBkg": "#ffffff", "actorBorder": "#5d6b7c", "actorTextColor": "#10161d", "actorLineColor": "#7d8ca0", "signalColor": "#5d6b7c", "signalTextColor": "#10161d", "sequenceNumberColor": "#ffffff", "noteBkgColor": "#dfe5ec", "noteBorderColor": "#5d6b7c", "noteTextColor": "#10161d"}, "flowchart": {"subGraphTitleMargin": {"top": 4, "bottom": 16}}, "sequence": {"wrap": true, "width": 190, "actorMargin": 30}}}%%
 flowchart LR
-    NAV["Navegador<br/>site + passkey do aparelho"]
-    subgraph BFF["bff-banco-usp"]
-        B["BFF<br/>páginas, sessão,<br/>guarda o token"]
-    end
-    subgraph API["tabelas-api-banco-usp"]
-        A["API REST<br/>regras de negócio,<br/>login por senha ou passkey, cifra"]
-    end
+    P["pessoa"]:::pessoa ~~~ S["parte do<br/>sistema"]:::servico ~~~ D[("dado<br/>guardado")]:::dado ~~~ E["de fora<br/>do sistema"]:::externo ~~~ Q{"pergunta"}:::pergunta ~~~ B["aceito"]:::bom ~~~ M["falta um<br/>passo"]:::meio ~~~ R["recusado"]:::ruim
+
+    classDef pessoa fill:#cfe0ff,stroke:#2f5fb3,color:#10254a
+    classDef servico fill:#bfeae4,stroke:#0b7c70,color:#08302b
+    classDef dado fill:#ddd0fb,stroke:#6b46b8,color:#28174e
+    classDef externo fill:#dfe5ec,stroke:#5d6b7c,color:#1d2631
+    classDef pergunta fill:#fff6c2,stroke:#a88400,color:#332900
+    classDef bom fill:#bdecc9,stroke:#1a7f37,color:#0c2f18
+    classDef meio fill:#ffd6a3,stroke:#b35c00,color:#402000
+    classDef ruim fill:#ffc9c2,stroke:#b42318,color:#47120d
+```
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#eef2f7", "primaryBorderColor": "#5d6b7c", "primaryTextColor": "#10161d", "textColor": "#10161d", "titleColor": "#10161d", "tertiaryColor": "#ffffff", "tertiaryTextColor": "#10161d", "lineColor": "#7d8ca0", "edgeLabelBackground": "#eef2f7", "clusterBkg": "#f6f8fb", "clusterBorder": "#9aa8b8", "actorBkg": "#ffffff", "actorBorder": "#5d6b7c", "actorTextColor": "#10161d", "actorLineColor": "#7d8ca0", "signalColor": "#5d6b7c", "signalTextColor": "#10161d", "sequenceNumberColor": "#ffffff", "noteBkgColor": "#dfe5ec", "noteBorderColor": "#5d6b7c", "noteTextColor": "#10161d"}, "flowchart": {"subGraphTitleMargin": {"top": 4, "bottom": 16}}, "sequence": {"wrap": true, "width": 190, "actorMargin": 30}}}%%
+flowchart TB
+    NAV["<b>Navegador</b><br/>site e passkey do aparelho"]:::pessoa
+    B["<b>bff-banco-usp</b><br/>páginas e sessão;<br/>guarda o token"]:::servico
+    A["<b>tabelas-api-banco-usp</b><br/>API: regras de negócio,<br/>login e cifra"]:::servico
     subgraph REGRAS["regras-banco-usp"]
-        S["scripts<br/>contas, schemas,<br/>hardening"]
-        O[("Oracle<br/>ambientes, auditoria, TDE")]
-        V[("Vault<br/>segredos")]
+        O[("<b>Oracle</b><br/>ambientes, auditoria,<br/>disco cifrado")]:::dado
+        S["<b>scripts</b><br/>contas, schemas,<br/>hardening"]:::servico
+        V[("<b>Vault</b><br/>segredos")]:::dado
     end
-    NAV -- "HTTPS + cookie de sessão<br/>(nunca o token)" --> B
-    B -- "segredo do BFF + token" --> A
-    A -- "conta de execução<br/>(proxy, só ler e gravar linhas)" --> O
-    A -. "conta de migração<br/>(só na subida)" .-> O
-    S -- "criam e endurecem" --> O
-    S -. "senhas e cópias de chaves" .-> V
-    S -. "grava o .env da API" .-> A
+    NAV -- "cookie de sessão<br/>(nunca o token)" --> B
+    B -- "segredo do BFF<br/>+ token" --> A
+    A -- "conta de execução:<br/>só lê e grava linhas" --> O
+    A -. "conta de migração,<br/>só na subida" .-> O
+    S -- "criam e<br/>endurecem" --> O
+    S -. "guardam<br/>senhas" .-> V
+
+    classDef pessoa fill:#cfe0ff,stroke:#2f5fb3,color:#10254a
+    classDef servico fill:#bfeae4,stroke:#0b7c70,color:#08302b
+    classDef dado fill:#ddd0fb,stroke:#6b46b8,color:#28174e
 ```
 Como se encaixam: `navegador → bff-banco-usp → tabelas-api-banco-usp → Oracle`, com o banco, os
 schemas protegidos e o Vault montados pelo `regras-banco-usp`. O que liga cada par:
@@ -126,7 +143,7 @@ schemas protegidos e o Vault montados pelo `regras-banco-usp`. O que liga cada p
 
 Documentação:
 
-- [`docs/diagramas.md`](docs/diagramas.md): **comece por aqui.** O sistema inteiro em 12 diagramas:
+- [`docs/diagramas.md`](docs/diagramas.md): **comece por aqui.** O sistema inteiro em 12 temas, com legenda:
   contexto, contêineres, login por risco, vida da sessão, trilha de auditoria, ameaças e controles.
 - [`docs/avaliacao.md`](docs/avaliacao.md): como a arquitetura é avaliada, o que do projeto de pesquisa
   está em cada lugar do código, as decisões que mudaram o projeto e os limites. O último resultado está em
@@ -135,6 +152,8 @@ Documentação:
   decisão.
 - [`docs/diagrama-tabelas.html`](docs/diagrama-tabelas.html): o diagrama, campo a campo (abrir no
   navegador).
+- [`docs/como-atualizar-diagramas.md`](docs/como-atualizar-diagramas.md): mudou uma tabela, um campo ou um
+  fluxo? A receita curta para acertar os desenhos, e o teste que confere.
 - [`docs/api-e-regras.md`](docs/api-e-regras.md): endpoints, regras, logs, concorrência.
 
 ## Rodando
@@ -181,14 +200,18 @@ no ar (`docker compose up -d` dentro de `infra/`).
    .\scripts\gerar-segredo-do-bff.ps1
    ```
 
-4. **Crie o primeiro usuário** (precisa de uma PESSOA cadastrada). O script não cria senha: o usuário
+4. **Crie a primeira empresa, com o administrador dela.** O script não cria senha: o administrador
    recebe um **link de convite** de uso único (24 h), que vai para o Vault e não aparece na tela. No
    link, a pessoa cria uma senha ou cadastra a passkey, e recebe os códigos de recuperação. Quem perdeu tudo ganha um convite
    novo com `-UsuarioId`:
 
    ```powershell
-   .\scripts\criar-usuario.ps1 -PessoaId 42 -Email voce@empresa.com.br
+   .\scripts\criar-usuario.ps1 -PrimeiraEmpresa -Cnpj 00.000.000/0000-00 -RazaoSocial "Minha Empresa LTDA" -Cpf 000.000.000-00 -Nome "Seu Nome" -Email voce@empresa.com.br
    ```
+
+   Para ele também criar as próximas empresas, dê a ele o papel de administrador da plataforma (o script
+   acima mostra o comando pronto, com o id): `infra\scripts\conceder-admin-plataforma.ps1`, no
+   `regras-banco-usp`. Dali em diante, empresas e usuários nascem pelo site.
 
 5. **Suba a API** (as migrações rodam sozinhas na primeira vez):
 
@@ -282,7 +305,7 @@ proxy) e chamam os endpoints por MockMvc. Cada teste roda numa transação que �
 então não sobra dado no banco e os testes não interferem entre si. Os documentos usados são
 CNPJ/CPF válidos e aleatórios (`GeradorDeDocumentos`), nunca reais.
 
-A suíte tem **227 testes** (última execução completa, 29/12/2026, todos passando). Toda
+A suíte tem **237 testes** (última execução completa, 29/12/2026, todos passando). Toda
 chamada à API nos testes finge vir do BFF (`testes/Api` manda o segredo de teste e um IP de navegador)
 e vai com token: `testes/UsuarioDeTeste` cria a empresa, os perfis, o usuário e o vínculo de
 ADMINISTRADOR (dentro da transação do teste, que é desfeita) e emite o token preso à empresa. Cada
@@ -294,6 +317,7 @@ e os testes foram reescritos mais densos, vários casos por teste.
 
 | Grupo | Testes |
 |---|---|
+| `DiagramasTest` e `DiagramasBancoTest` (os desenhos usam o padrão de cores e batem com o modelo das tabelas; o modelo bate com o Oracle: campos, tipos, chaves, regras e índices) | 7 |
 | `EmpresaEFilialApiTest` (a plataforma cria a empresa com o primeiro administrador e não enxerga os dados; inativada, a sessão de quem estava nela cai; administrador de empresa não usa as rotas da plataforma; cada sessão só vê a sua empresa; filiais) | 12 |
 | `AutorizacaoApiTest` (nenhuma rota sem regra; cadastros de outra empresa dão 404 em todas as rotas; CONSULTA só lê, OPERADOR não revela nem mexe em usuários; sem empresa só dá para escolher; troca de cargo vale na hora e fica no log com de/para e quem; a empresa nunca fica sem administrador; desativar tira o acesso, inclusive por outro caminho; perfis editáveis menos o ADMINISTRADOR e as permissões exclusivas) | 15 |
 | `PessoaApiTest` (tipos, natureza e documento, participação, soma dos sócios) | 15 |

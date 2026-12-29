@@ -1,6 +1,7 @@
 package br.com.kawashi.banco.empresa;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.endsWith;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.web.servlet.MockMvc;
 
+import br.com.kawashi.banco.autorizacao.ServicoDePlataforma;
 import br.com.kawashi.banco.testes.Api;
 import br.com.kawashi.banco.testes.UsuarioDeTeste;
 import br.com.kawashi.banco.testes.GeradorDeDocumentos;
@@ -30,6 +32,10 @@ class EmpresaEFilialApiTest {
     private org.springframework.jdbc.core.JdbcTemplate jdbc;
     @Autowired
     private br.com.kawashi.banco.testes.CorreioDeTeste correio;
+    @Autowired
+    private ServicoDePlataforma plataforma;
+    @Autowired
+    private br.com.kawashi.banco.login.SchemasDoLogin schemas;
     private Api api;
 
     @BeforeEach
@@ -63,6 +69,31 @@ class EmpresaEFilialApiTest {
         // Sem vinculo com a empresa: nao entra nos dados dela.
         plataforma.get("/api/empresas/" + empresaId).andExpect(status().isForbidden());
         plataforma.post("/api/auth/empresa", "{\"empresaId\":" + empresaId + "}").andExpect(status().isNotFound());
+    }
+
+    /** Ambiente novo: o script cria a primeira empresa inteira, e o convite do administrador vale para entrar. */
+    @Test
+    void oScriptCriaAPrimeiraEmpresaComOAdministrador() throws Exception {
+        String email = "primeira" + ThreadLocalRandom.current().nextInt(1_000_000) + "@teste.kawashi.invalid";
+        var nova = plataforma.criarPeloScript(new ServicoDePlataforma.NovaEmpresa(GeradorDeDocumentos.cnpj(), "Primeira Empresa Ação", null,
+                new ServicoDePlataforma.Administrador(GeradorDeDocumentos.cpf(), "José da Conceição", email)), "SCRIPT:CRIAR_USUARIO");
+        assertThat(correio.para(email)).isEmpty();   // o convite volta para o script, que o guarda no Vault
+        String token = com.jayway.jsonpath.JsonPath.read(mvc.perform(Api.doBff(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .post("/api/auth/convite/senha"))
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .content("{\"convite\":\"" + nova.administrador().convite() + "\",\"senha\":\"Cavalo-Bateria-Grampo-26\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8), "$.token");
+        new Api(mvc, token).get("/api/auth/eu").andExpect(status().isOk())
+                .andExpect(jsonPath("$.usuarioId").value(nova.administrador().usuarioId()));
+        assertThat(jdbc.queryForObject("SELECT PERFIL_NOVO || '|' || FEITO_POR FROM " + schemas.log("LOG_PERMISSAO")
+                + " WHERE EVENTO = 'VINCULO_CRIADO' AND EMPRESA_ID = ?", String.class, nova.empresaId())).isEqualTo("ADMINISTRADOR|SCRIPT:CRIAR_USUARIO");
+    }
+
+    @Test
+    void oScriptRecusaDadosInvalidosDizendoQuais() {
+        assertThatThrownBy(() -> plataforma.criarPeloScript(new ServicoDePlataforma.NovaEmpresa(GeradorDeDocumentos.cnpj(), " ", null,
+                new ServicoDePlataforma.Administrador("111.111.111-11", "Ana", "sem-arroba")), "SCRIPT:CRIAR_USUARIO"))
+                .hasMessageContaining("razão social").hasMessageContaining("E-mail inválido").hasMessageContaining("CPF");
     }
 
     @Test

@@ -43,36 +43,27 @@ estrutura das tabelas está nas migrações `V5` e `V6` (`src/main/resources/db/
 
 Todo pedido a `/api/**` passa pelos filtros nesta ordem (o número é o `@Order`), e cada um pode
 recusar antes do seguinte. Depois dos filtros, a regra de acesso da rota (`@Exige`) é conferida pelo
-`FiltroDePermissao`, e o serviço confere que o registro é da empresa da sessão. Só chega ao
-controlador o que passou por todos.
+`FiltroDePermissao`. Só chega ao controlador o que passou por todos eles; por último, o serviço confere que
+o registro é da empresa da sessão.
 
-```mermaid
-flowchart TB
-    BFF(["Pedido do BFF"]) --> FC{"CaminhoCanonicoFilter (0)<br/>caminho com ponto e vírgula, por cento,<br/>barra invertida, barra dupla ou ponto-ponto,<br/>ou diferente do que o servidor entendeu?"}
-    FC -- sim --> R400c["400 (antes de tudo)"]
-    FC -- não --> F0["RegistroDeAcessoFilter (1)<br/>no fim, grava LOG_ACESSO: quem, IP do navegador,<br/>método, caminho e status, até das recusas"]
-    F0 --> F5{"CabecalhosDeSegurancaFilter (5)<br/>HTTPS exigido e o pedido veio em HTTP?"}
-    F5 -- sim --> R403a["403"]
-    F5 -- não --> F10{"LimiteDeCorpoFilter (10)<br/>corpo maior que 64 KB?"}
-    F10 -- sim --> R413["413"]
-    F10 -- não --> F15{"FiltroDoBff (15)<br/>segredo X-Kawashi-Bff confere?"}
-    F15 -- não --> R403b["403 a tudo, inclusive ao login"]
-    F15 -- sim --> F15b{"IP do navegador em<br/>X-Kawashi-Ip-Cliente?"}
-    F15b -- não --> R400["400"]
-    F15b -- sim --> F17{"LimiteDePedidosFilter (17)<br/>passou de 600 pedidos<br/>neste minuto deste IP?"}
-    F17 -- sim --> R429["429 com Retry-After"]
-    F17 -- não --> F20{"AutenticacaoFilter (20)<br/>cerimônia de login sem token<br/>(passkey, senha, convite, recuperação)?"}
-    F20 -- sim --> C["Controlador<br/>validação dos campos (400)"]
-    F20 -- não --> T{"token válido?"}
-    T -- não --> R401["401, sempre a mesma resposta<br/>(vencido, revogado, conta desligada,<br/>vínculo desativado, empresa inativada)"]
-    T -- sim --> E{"escopo CADASTRAR_PASSKEY ou CONFIGURAR_2FA<br/>fora das rotas permitidas?"}
-    E -- sim --> R403c["403 (CONFIGURAR_2FA: Ative o 2FA)"]
-    E -- não --> FP{"FiltroDePermissao<br/>(rotas fora de /api/auth)<br/>a rota tem @Exige? aceitou os termos vigentes?<br/>a sessão tem empresa? o perfil tem a permissão?<br/>rota que dá poder: confirmou (passkey ou senha) há pouco?"}
-    FP -- não --> R403d["403 (ou 403 Confirme com sua passkey)"]
-    FP -- sim --> C
-    C --> SV["Serviço<br/>registro de outra empresa: 404<br/>regras de negócio (404, 409, 422)<br/>e LOG_ALTERACAO na mesma transação"]
-    SV --> DB[("Oracle<br/>conta de execução, schema _APP:<br/>só lê e grava linhas")]
-```
+| Ordem | Filtro | O que confere | Se não passa |
+|---|---|---|---|
+| 0 | `CaminhoCanonicoFilter` | caminho sem ponto e vírgula, por cento, barra invertida, barra dupla ou ponto-ponto, e igual ao que o servidor entendeu | `400` |
+| 1 | `RegistroDeAcessoFilter` | não recusa: no fim, grava o `LOG_ACESSO` (quem, IP do navegador, método, caminho e status), até das recusas dos filtros seguintes. O `400` da ordem 0 não entra, e o que é recusado antes da ordem 15 leva o IP da conexão | |
+| 5 | `CabecalhosDeSegurancaFilter` | veio por HTTPS, quando ele é exigido | `403` |
+| 10 | `LimiteDeCorpoFilter` | corpo de até 64 KB | `413` |
+| 15 | `FiltroDoBff` | o segredo `X-Kawashi-Bff`, inclusive no login; e o IP do navegador em `X-Kawashi-Ip-Cliente` | `403` sem o segredo; `400` sem o IP |
+| 17 | `LimiteDePedidosFilter` | até 600 pedidos por minuto deste IP | `429` com `Retry-After` |
+| 20 | `AutenticacaoFilter` | token válido, exceto nas cerimônias de login (passkey, senha, convite, recuperação) | `401`, sempre a mesma resposta |
+| 20 | `AutenticacaoFilter` | sessão `CADASTRAR_PASSKEY` ou `CONFIGURAR_2FA` só nas rotas permitidas | `403` |
+| depois | `FiltroDePermissao` (fora de `/api/auth`) | a rota tem `@Exige`; termos aceitos; 2FA ativo, se é administrador que entrou com senha; sessão com empresa e perfil com a permissão (nas rotas da plataforma, ser administrador dela); confirmação recente, se a rota dá poder | `403`, dizendo o que falta |
+| depois | Controlador | formato dos campos | `400` |
+| depois | Serviço | o registro é desta empresa; regras de negócio | `404`; `409` ou `422` |
+
+Passou em tudo: a alteração e a linha do `LOG_ALTERACAO` são gravadas na mesma transação, pela conta de
+execução, que só lê e grava linhas. O `401` não diz o motivo: token vencido ou revogado, conta desligada,
+vínculo desativado e empresa inativada respondem igual. As mesmas conferências, em forma de perguntas, estão desenhadas em
+[Decisão de cada pedido](diagramas.md#9-decisão-de-cada-pedido).
 ## Endpoints
 
 | Recurso | Endpoints |
@@ -226,31 +217,68 @@ As respostas de passkey (`credencial`) são o `PublicKeyCredential.toJSON()` do 
 
 O segredo do convite vai no **corpo**, nunca no caminho: o `LOG_ACESSO` grava o caminho.
 
+**Legenda das cores**, a mesma em todos os desenhos do projeto ([explicação completa](diagramas.md#como-ler-os-desenhos)):
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#eef2f7", "primaryBorderColor": "#5d6b7c", "primaryTextColor": "#10161d", "textColor": "#10161d", "titleColor": "#10161d", "tertiaryColor": "#ffffff", "tertiaryTextColor": "#10161d", "lineColor": "#7d8ca0", "edgeLabelBackground": "#eef2f7", "clusterBkg": "#f6f8fb", "clusterBorder": "#9aa8b8", "actorBkg": "#ffffff", "actorBorder": "#5d6b7c", "actorTextColor": "#10161d", "actorLineColor": "#7d8ca0", "signalColor": "#5d6b7c", "signalTextColor": "#10161d", "sequenceNumberColor": "#ffffff", "noteBkgColor": "#dfe5ec", "noteBorderColor": "#5d6b7c", "noteTextColor": "#10161d"}, "flowchart": {"subGraphTitleMargin": {"top": 4, "bottom": 16}}, "sequence": {"wrap": true, "width": 190, "actorMargin": 30}}}%%
+flowchart LR
+    P["pessoa"]:::pessoa ~~~ S["parte do<br/>sistema"]:::servico ~~~ D[("dado<br/>guardado")]:::dado ~~~ E["de fora<br/>do sistema"]:::externo ~~~ Q{"pergunta"}:::pergunta ~~~ B["aceito"]:::bom ~~~ M["falta um<br/>passo"]:::meio ~~~ R["recusado"]:::ruim
+
+    classDef pessoa fill:#cfe0ff,stroke:#2f5fb3,color:#10254a
+    classDef servico fill:#bfeae4,stroke:#0b7c70,color:#08302b
+    classDef dado fill:#ddd0fb,stroke:#6b46b8,color:#28174e
+    classDef externo fill:#dfe5ec,stroke:#5d6b7c,color:#1d2631
+    classDef pergunta fill:#fff6c2,stroke:#a88400,color:#332900
+    classDef bom fill:#bdecc9,stroke:#1a7f37,color:#0c2f18
+    classDef meio fill:#ffd6a3,stroke:#b35c00,color:#402000
+    classDef ruim fill:#ffc9c2,stroke:#b42318,color:#47120d
+```
+
 Como o login acontece, do botão "Entrar" ao token. O BFF só repassa: quem decide é a API.
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#eef2f7", "primaryBorderColor": "#5d6b7c", "primaryTextColor": "#10161d", "textColor": "#10161d", "titleColor": "#10161d", "tertiaryColor": "#ffffff", "tertiaryTextColor": "#10161d", "lineColor": "#7d8ca0", "edgeLabelBackground": "#eef2f7", "clusterBkg": "#f6f8fb", "clusterBorder": "#9aa8b8", "actorBkg": "#ffffff", "actorBorder": "#5d6b7c", "actorTextColor": "#10161d", "actorLineColor": "#7d8ca0", "signalColor": "#5d6b7c", "signalTextColor": "#10161d", "sequenceNumberColor": "#ffffff", "noteBkgColor": "#dfe5ec", "noteBorderColor": "#5d6b7c", "noteTextColor": "#10161d"}, "flowchart": {"subGraphTitleMargin": {"top": 4, "bottom": 16}}, "sequence": {"wrap": true, "width": 190, "actorMargin": 30}}}%%
 sequenceDiagram
     autonumber
-    participant N as Navegador e aparelho
-    participant B as BFF
-    participant A as API
-    participant D as Oracle
-    N->>B: POST /bff/auth/login/opcoes
-    B->>A: POST /api/auth/passkey/login/opcoes (segredo + IP)
-    A->>D: grava um DESAFIO aleatório (uso único, 5 min)
-    A-->>N: publicKey com challenge, rpId e userVerification required
-    Note over N: O aparelho pede digital, rosto ou PIN e assina o desafio<br/>com a chave privada, que nunca sai dele
-    N->>B: POST /bff/auth/login com a credencial assinada
-    B->>A: POST /api/auth/passkey/login
-    A->>D: consome o DESAFIO (só uma vez, se não venceu)
-    A->>D: busca a PASSKEY pela credencial e lê a chave pública
-    A->>A: WebAuthn4J confere assinatura, origem, rpId,<br/>verificação da pessoa e contador
-    alt tudo confere
+    box rgb(207, 224, 255)
+        participant N as Navegador e aparelho
+    end
+    box rgb(191, 234, 228)
+        participant B as BFF
+        participant A as API
+    end
+    box rgb(221, 208, 251)
+        participant D as Oracle
+    end
+
+    rect rgb(246, 248, 251)
+        Note over N,D: 1. O desafio
+        N->>B: POST /bff/auth/login/opcoes
+        B->>A: POST /api/auth/passkey/login/opcoes (segredo + IP)
+        A->>D: grava um DESAFIO aleatório (uso único, 5 min)
+        A-->>N: publicKey com challenge, rpId e userVerification required
+        Note over N: O aparelho pede digital, rosto ou PIN e assina o desafio com a chave privada, que nunca sai dele
+    end
+
+    rect rgb(246, 248, 251)
+        Note over N,D: 2. A conferência
+        N->>B: POST /bff/auth/login com a credencial assinada
+        B->>A: POST /api/auth/passkey/login
+        A->>D: consome o DESAFIO (só uma vez, se não venceu)
+        A->>D: busca a PASSKEY pela credencial e lê a chave pública
+        Note over A: WebAuthn4J confere assinatura, origem, rpId, verificação da pessoa e contador
+    end
+
+    rect rgb(246, 248, 251)
+        Note over N,D: 3a. Tudo confere
         A->>D: grava TOKEN (só o SHA-256), TENTATIVA_LOGIN e LOG_SEGURANCA
         A-->>B: 200 com o token kw_ e as validades
-        B->>B: descarta a sessão antiga, cria uma nova e guarda o token
+        Note over B: descarta a sessão antiga, cria uma nova e guarda o token
         B-->>N: 200 SEM o token + cookie __Host-kw_sessao (HttpOnly)
-    else algo não confere
+    end
+
+    rect rgb(246, 248, 251)
+        Note over N,D: 3b. Ou algo não confere
         A->>D: grava TENTATIVA_LOGIN com o motivo
         A-->>N: 401, a mesma resposta para qualquer motivo
         Note over A,D: 10 falhas do mesmo IP em 10 minutos bloqueiam o IP por 1 hora (429)
@@ -386,7 +414,8 @@ cifrado com impressão digital, como os dados pessoais.
 Pela API, o administrador da empresa cria o usuário já com o cargo (`POST /api/usuarios`, ver
 "Autorização"), e o primeiro administrador nasce com a empresa, pela plataforma. Nos dois casos o
 convite vai para o **e-mail da pessoa** (ver "E-mail"): quem pediu vê só para onde foi. O script
-`scripts/criar-usuario.ps1` fica para o começo e para emergências: cria o usuário com um convite de
+`scripts/criar-usuario.ps1` fica para o começo e para emergências: num ambiente novo, cria a primeira
+empresa com o administrador dela (`-PrimeiraEmpresa`); depois, cria o usuário com um convite de
 uso único (24 h), dá acesso a uma empresa (`-Vincular`) e guarda o link
 (`<site>/convite.html#kwc_...`) no Vault, sem mostrar. O segredo vai depois do `#`, que o navegador
 nunca manda ao servidor; a página do convite o tira da barra de endereço assim que o lê.
@@ -394,22 +423,32 @@ nunca manda ao servidor; a página do convite o tira da barra de endereço assim
 Como uma conta nasce e como volta quem perdeu os aparelhos:
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#eef2f7", "primaryBorderColor": "#5d6b7c", "primaryTextColor": "#10161d", "textColor": "#10161d", "titleColor": "#10161d", "tertiaryColor": "#ffffff", "tertiaryTextColor": "#10161d", "lineColor": "#7d8ca0", "edgeLabelBackground": "#eef2f7", "clusterBkg": "#f6f8fb", "clusterBorder": "#9aa8b8", "actorBkg": "#ffffff", "actorBorder": "#5d6b7c", "actorTextColor": "#10161d", "actorLineColor": "#7d8ca0", "signalColor": "#5d6b7c", "signalTextColor": "#10161d", "sequenceNumberColor": "#ffffff", "noteBkgColor": "#dfe5ec", "noteBorderColor": "#5d6b7c", "noteTextColor": "#10161d"}, "flowchart": {"subGraphTitleMargin": {"top": 4, "bottom": 16}}, "sequence": {"wrap": true, "width": 190, "actorMargin": 30}}}%%
 flowchart TB
     subgraph Nasce["Conta nova"]
-        ADM["Administrador roda<br/>criar-usuario.ps1"] --> CRI["API cria USUARIO e CONVITE<br/>(só o hash do segredo, vale 24 h)"]
-        CRI --> VAULT[("Link do convite no Vault<br/>segredo no fragmento da URL")]
-        VAULT --> ENT["Administrador entrega o link<br/>por um canal seguro"]
-        ENT --> CER["Pessoa abre o link e<br/>cria a passkey no aparelho<br/>(ou uma senha)"]
-        CER --> OK["PASSKEY gravada, convite usado,<br/>10 códigos de recuperação mostrados uma vez,<br/>já entra com token"]
+        ADM["Administrador da empresa<br/>cadastra no site"]:::pessoa --> CRI["API cria USUARIO e<br/>CONVITE (só o hash do<br/>segredo, vale 24 h)"]:::servico
+        EMG["Equipe da plataforma,<br/>no começo ou emergência:<br/>criar-usuario.ps1"]:::pessoa --> CRI
+        CRI -- "pelo site" --> MAIL["E-mail da pessoa,<br/>com o link"]:::externo
+        CRI -- "pelo script" --> VAULT[("Link no Vault, para<br/>entregar por canal<br/>seguro")]:::dado
+        MAIL --> CER["Pessoa abre o link e<br/>cria a passkey no aparelho<br/>(ou uma senha)"]:::pessoa
+        VAULT --> CER
+        CER --> OK["Convite usado; vê uma vez<br/>os 10 códigos de<br/>recuperação e já entra"]:::bom
     end
     subgraph Volta["Perdeu os aparelhos"]
-        P{"Tem um código<br/>de recuperação?"}
-        P -- sim --> COD["POST /api/auth/recuperacao<br/>token CADASTRAR_PASSKEY,<br/>todas as outras sessões caem"]
-        COD --> NOVA["Cadastra uma passkey nova<br/>(ou cria uma senha nova)<br/>e entra com ela"]
-        P -- não --> ADM2["Administrador roda<br/>criar-usuario.ps1 -UsuarioId"]
-        ADM2 --> CONV2["Convite NOVA_PASSKEY:<br/>ao ser usado, todas as sessões caem"]
-        CONV2 --> CER
+        P{"Tem um código<br/>de recuperação?"}:::pergunta
+        P -- sim --> COD["Entra com o código: token<br/>CADASTRAR_PASSKEY, e as<br/>outras sessões caem"]:::meio
+        COD --> NOVA["Cadastra uma passkey nova<br/>(ou cria uma senha nova)<br/>e entra com ela"]:::bom
+        P -- não --> CONV2["Convite novo (NOVA_PASSKEY),<br/>pelo site ou pelo script:<br/>ao ser usado, todas<br/>as sessões caem"]:::meio
     end
+    CONV2 --> CER
+
+    classDef pessoa fill:#cfe0ff,stroke:#2f5fb3,color:#10254a
+    classDef servico fill:#bfeae4,stroke:#0b7c70,color:#08302b
+    classDef dado fill:#ddd0fb,stroke:#6b46b8,color:#28174e
+    classDef externo fill:#dfe5ec,stroke:#5d6b7c,color:#1d2631
+    classDef pergunta fill:#fff6c2,stroke:#a88400,color:#332900
+    classDef bom fill:#bdecc9,stroke:#1a7f37,color:#0c2f18
+    classDef meio fill:#ffd6a3,stroke:#b35c00,color:#402000
 ```
 
 ## Autorização
@@ -422,7 +461,7 @@ As tabelas e as travas do banco estão em `14_autorizacao.sql`, no repositório 
 
 - **A sessão vive dentro de uma empresa** (`TOKEN.EMPRESA_ID`). Quem tem acesso a uma empresa só já
   entra nela. Quem tem acesso a mais de uma escolhe (`POST /api/auth/empresa`), e trocar emite um
-  token novo, revogando o anterior. Sem empresa escolhida, as rotas de cadastro dão `403` ("Escolha a
+  token novo, revogando o anterior; ele herda o teto de 8 h, que conta do login. Sem empresa escolhida, as rotas de cadastro dão `403` ("Escolha a
   empresa").
 - **Uma empresa não enxerga a outra.** Todo registro de outra empresa responde **404**, como se não
   existisse (nem dá para descobrir que existe). A conferência fica no serviço, no método que busca o
@@ -441,7 +480,8 @@ As tabelas e as travas do banco estão em `14_autorizacao.sql`, no repositório 
   administradores se rebaixando ao mesmo tempo passam um de cada vez).
 - **O log das trocas** (`LOG_PERMISSAO`): quem trocou, quando, o cargo de quem, de qual perfil para
   qual, e cada permissão posta ou tirada de um perfil. Quem grava é o banco (gatilho), não a API, que
-  nem tem `INSERT` nele: nem mudança feita direto no banco escapa. É encadeado por hash.
+  nem tem `INSERT` nele: o que é feito direto no banco também entra. Perfil, permissão e vínculo não se
+  apagam, nem pelo DBA (`ORA-20116`): tirar é desativar, e isso fica no log. É encadeado por hash.
 - **Contato e endereço** seguem o dono: os de uma filial usam as permissões de filial, os de uma
   pessoa, as de pessoa. Quem gerencia também lê.
 - **Revelar o documento** de uma pessoa exige `DADO_PESSOAL_REVELAR` **e** poder ler a pessoa: um
@@ -483,10 +523,10 @@ fazem e cria perfis novos; as permissões exclusivas não vão para eles.
 | `POST /api/usuarios/{id}/convite` | administrador, confirmado | `202` `{ enviadoPara }`: convite novo no e-mail da conta, só para quem é só desta empresa (senão `404` ou `422`) |
 | `GET /api/usuarios/historico` | administrador | o `LOG_PERMISSAO` da empresa (últimas 200 linhas) |
 | `GET /api/perfis`, `GET /api/permissoes` | administrador | perfis da empresa com as permissões de cada um; a lista de permissões |
-| `POST /api/perfis` `{ "nome", "descricao", "permissoes" }` | administrador | `201`. Nome repetido: `409`; permissão exclusiva ou desconhecida: `422` |
-| `PUT /api/perfis/{id}/permissoes` `{ "permissoes" }` | administrador | `204`: o perfil fica com exatamente essas (as que saem são desativadas). ADMINISTRADOR ou permissão exclusiva: `422` |
-| `POST /api/plataforma/empresas` | administrador da plataforma | `201` `{ empresaId, usuarioId, enviadoPara }`: a empresa, os perfis padrão, a pessoa e o usuário do primeiro administrador, o vínculo e o convite, numa transação só. O segredo do convite vai só para o e-mail do administrador novo |
-| `GET /api/plataforma/empresas`, `POST .../{id}/inativar`, `.../reativar`, `DELETE .../{id}` | administrador da plataforma | todas as empresas; inativar e reativar. Excluir só empresa sem filiais, pessoas e perfis (`409` senão: se inativa) |
+| `POST /api/perfis` `{ "nome", "descricao", "permissoes" }` | administrador, confirmado | `201`. Nome repetido: `409`; permissão exclusiva ou desconhecida: `422` |
+| `PUT /api/perfis/{id}/permissoes` `{ "permissoes" }` | administrador, confirmado | `204`: o perfil fica com exatamente essas (as que saem são desativadas). ADMINISTRADOR ou permissão exclusiva: `422` |
+| `POST /api/plataforma/empresas` | administrador da plataforma, confirmado | `201` `{ empresaId, usuarioId, enviadoPara }`: a empresa, os perfis padrão, a pessoa e o usuário do primeiro administrador, o vínculo e o convite, numa transação só. O segredo do convite vai só para o e-mail do administrador novo |
+| `GET /api/plataforma/empresas`, `POST .../{id}/inativar`, `.../reativar`, `DELETE .../{id}` | administrador da plataforma (fora o `GET`, confirmado) | todas as empresas; inativar e reativar. Excluir só empresa sem filiais, pessoas e perfis (`409` senão: se inativa) |
 
 O **administrador da plataforma** (tabela `ADMIN_PLATAFORMA`) é a equipe da Kawashi. Ele **não
 enxerga** os dados de dentro das empresas: para isso precisaria de um vínculo, como qualquer um. O
@@ -496,26 +536,47 @@ regras), com a conta do engenheiro, e a concessão vai para o `LOG_SEGURANCA`.
 Como uma empresa nasce e como alguém ganha um cargo:
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#eef2f7", "primaryBorderColor": "#5d6b7c", "primaryTextColor": "#10161d", "textColor": "#10161d", "titleColor": "#10161d", "tertiaryColor": "#ffffff", "tertiaryTextColor": "#10161d", "lineColor": "#7d8ca0", "edgeLabelBackground": "#eef2f7", "clusterBkg": "#f6f8fb", "clusterBorder": "#9aa8b8", "actorBkg": "#ffffff", "actorBorder": "#5d6b7c", "actorTextColor": "#10161d", "actorLineColor": "#7d8ca0", "signalColor": "#5d6b7c", "signalTextColor": "#10161d", "sequenceNumberColor": "#ffffff", "noteBkgColor": "#dfe5ec", "noteBorderColor": "#5d6b7c", "noteTextColor": "#10161d"}, "flowchart": {"subGraphTitleMargin": {"top": 4, "bottom": 16}}, "sequence": {"wrap": true, "width": 190, "actorMargin": 30}}}%%
 sequenceDiagram
     autonumber
-    participant P as Administrador da plataforma
-    participant A as API
-    participant D as Oracle
-    participant G as Administrador da empresa
-    P->>A: POST /api/plataforma/empresas (empresa + primeiro administrador)
-    A->>D: EMPRESA, perfis ADMINISTRADOR, OPERADOR, CONSULTA, PESSOA, USUARIO, vínculo, convite
-    D->>D: gatilho grava PERFIL_CRIADO e VINCULO_CRIADO no LOG_PERMISSAO
-    A-->>P: 201 com "enviado para a***@dominio"
-    A--)G: e-mail com o convite (depois do commit)
-    Note over P,G: só o administrador novo tem o convite e cria a passkey
-    G->>A: POST /api/usuarios (pessoa da empresa, perfil OPERADOR)
-    A->>D: USUARIO, vínculo com ATUALIZADO_POR = USUARIO:<id>
-    A-->>G: 202 com "enviado para", e o convite vai ao e-mail do funcionário
-    G->>A: PUT /api/usuarios/{id}/perfil (CONSULTA)
-    A->>D: UPDATE do vínculo
-    D->>D: gatilho grava PERFIL_TROCADO (OPERADOR para CONSULTA, por USUARIO:<id>)
-    D->>D: trava: a empresa continua com pelo menos um administrador?
-    A-->>G: 204 (ou 422 se ficaria sem administrador)
+    box rgb(207, 224, 255)
+        participant P as Administrador da plataforma
+    end
+    box rgb(191, 234, 228)
+        participant A as API
+    end
+    box rgb(221, 208, 251)
+        participant D as Oracle
+    end
+    box rgb(207, 224, 255)
+        participant G as Administrador da empresa
+    end
+
+    rect rgb(246, 248, 251)
+        Note over P,G: 1. Nasce a empresa
+        P->>A: POST /api/plataforma/empresas (empresa + primeiro administrador)
+        A->>D: EMPRESA, perfis ADMINISTRADOR, OPERADOR, CONSULTA, PESSOA, USUARIO, vínculo, convite
+        Note over D: gatilho grava PERFIL_CRIADO e VINCULO_CRIADO no LOG_PERMISSAO
+        A-->>P: 201 com "enviado para a***@dominio"
+        A--)G: e-mail com o convite (depois do commit)
+        Note over P,G: só o administrador novo tem o convite e cria a passkey ou a senha
+    end
+
+    rect rgb(246, 248, 251)
+        Note over P,G: 2. Ele dá acesso a um funcionário
+        G->>A: POST /api/usuarios (pessoa da empresa, perfil OPERADOR)
+        A->>D: USUARIO, vínculo com ATUALIZADO_POR = USUARIO:id
+        A-->>G: 202 com "enviado para", e o convite vai ao e-mail do funcionário
+    end
+
+    rect rgb(246, 248, 251)
+        Note over P,G: 3. E troca o cargo dele
+        G->>A: PUT /api/usuarios/{id}/perfil (CONSULTA)
+        A->>D: UPDATE do vínculo
+        Note over D: gatilho grava PERFIL_TROCADO (de OPERADOR para CONSULTA, por USUARIO:id)
+        Note over D: trava: a empresa continua com pelo menos um administrador?
+        A-->>G: 204 (ou 422 se ficaria sem administrador)
+    end
 ```
 ## Dados pessoais: cifra e máscara
 
@@ -526,16 +587,21 @@ chave), que é o que o banco usa para a unicidade. As chaves (`CIFRA_CHAVE_DADOS
 "Criptografia e LGPD", em [`modelo-de-dados.md`](modelo-de-dados.md).
 
 ```mermaid
-flowchart LR
-    IN["CPF, CNPJ, e-mail<br/>ou telefone"] --> NORM["normaliza<br/>(só dígitos, minúsculas)"]
-    NORM --> CIF["AES-256-GCM<br/>chave CIFRA_CHAVE_DADOS"]
-    NORM --> HM["HMAC-SHA256<br/>chave CIFRA_CHAVE_INDICE"]
-    CIF --> COL1[("coluna _CIFRADO")]
-    HM --> COL2[("coluna _INDICE<br/>unicidade e busca")]
-    COL1 --> DEC["decifra na leitura"]
-    DEC --> MASK["resposta mascarada<br/>(o normal)"]
-    DEC --> REV["/documento ou /valor:<br/>valor inteiro"]
-    REV --> LOGA[("LOG_ACESSO:<br/>quem viu, quando")]
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#eef2f7", "primaryBorderColor": "#5d6b7c", "primaryTextColor": "#10161d", "textColor": "#10161d", "titleColor": "#10161d", "tertiaryColor": "#ffffff", "tertiaryTextColor": "#10161d", "lineColor": "#7d8ca0", "edgeLabelBackground": "#eef2f7", "clusterBkg": "#f6f8fb", "clusterBorder": "#9aa8b8", "actorBkg": "#ffffff", "actorBorder": "#5d6b7c", "actorTextColor": "#10161d", "actorLineColor": "#7d8ca0", "signalColor": "#5d6b7c", "signalTextColor": "#10161d", "sequenceNumberColor": "#ffffff", "noteBkgColor": "#dfe5ec", "noteBorderColor": "#5d6b7c", "noteTextColor": "#10161d"}, "flowchart": {"subGraphTitleMargin": {"top": 4, "bottom": 16}}, "sequence": {"wrap": true, "width": 190, "actorMargin": 30}}}%%
+flowchart TB
+    IN["CPF, CNPJ, e-mail<br/>ou telefone"]:::externo --> NORM["<b>normaliza</b><br/>só dígitos, minúsculas"]:::servico
+    NORM --> CIF["<b>AES-256-GCM</b><br/>CIFRA_CHAVE_DADOS"]:::servico
+    NORM --> HM["<b>HMAC-SHA256</b><br/>CIFRA_CHAVE_INDICE"]:::servico
+    CIF --> COL1[("coluna _CIFRADO")]:::dado
+    HM --> COL2[("coluna _INDICE<br/>unicidade e busca")]:::dado
+    COL1 -- "leitura normal" --> MASK["resposta mascarada"]:::bom
+    COL1 -- "/documento ou /valor" --> REV["valor inteiro"]:::bom
+    REV --> LOGA[("LOG_ACESSO:<br/>quem viu, quando")]:::dado
+
+    classDef servico fill:#bfeae4,stroke:#0b7c70,color:#08302b
+    classDef dado fill:#ddd0fb,stroke:#6b46b8,color:#28174e
+    classDef externo fill:#dfe5ec,stroke:#5d6b7c,color:#1d2631
+    classDef bom fill:#bdecc9,stroke:#1a7f37,color:#0c2f18
 ```
 
 O banco nunca vê o valor em claro; o disco dele ainda é cifrado por baixo (TDE, no repositório de

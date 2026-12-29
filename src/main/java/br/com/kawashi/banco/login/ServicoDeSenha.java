@@ -387,7 +387,8 @@ public class ServicoDeSenha {
         }
         // Administrador que entrou so para ativar o 2FA: agora ganha a sessao completa.
         tokens.revogar(sessao.tokenId(), "TOTP_ATIVADO");
-        Tokens.TokenEmitido novo = tokens.emitir(usuarioId, null, "COMPLETO", ip, p, autorizacao.empresaUnica(usuarioId).orElse(null), true);
+        Tokens.TokenEmitido novo = tokens.emitir(usuarioId, null, "COMPLETO", ip, p, autorizacao.empresaUnica(usuarioId).orElse(null),
+                true, sessao.tokenId());
         log.registrar("LOGIN", usuarioId, "senha + 2FA recem-ativado", ip, LogDeSeguranca.quem(usuarioId));
         return new Ativacao(true, novo);
     }

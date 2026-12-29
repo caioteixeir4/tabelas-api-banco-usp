@@ -23,6 +23,9 @@
   e apague o segredo depois que ela cadastrar a passkey (o convite so vale uma vez, de qualquer jeito).
 
   Modos:
+    -PrimeiraEmpresa     ambiente novo, em que ainda nao ha ninguem: cria de uma vez a empresa (-Cnpj,
+                         -RazaoSocial), os perfis padrao, a pessoa e o usuario do primeiro
+                         administrador (-Cpf, -Nome, -Email) e o convite dele. Ou nasce tudo, ou nada;
     -PessoaId e -Email   usuario novo (a pessoa precisa existir e estar ativa). Ele nasce SEM acesso a
                          empresa nenhuma: de o acesso com -Vincular (ou crie pela API, como
                          administrador da empresa, que ja da o cargo);
@@ -36,6 +39,9 @@
   Hoje, o caminho normal e pela API: o administrador da plataforma cria a empresa com o primeiro
   administrador (POST /api/plataforma/empresas), e o administrador da empresa cria os demais
   usuarios (POST /api/usuarios). Este script fica para o comeco e para emergencias.
+
+.PARAMETER PrimeiraEmpresa
+  Cria a primeira empresa com o administrador dela. Use num ambiente novo; depois, empresa nova e pelo site.
 
 .PARAMETER PessoaId
   Id da PESSOA que vai ter o usuario (relacao 1 para 1).
@@ -53,6 +59,9 @@
   O .env do repositorio de regras, com o token do Vault. Padrao: ..\regras-banco-usp\infra\.env.
 
 .EXAMPLE
+  .\scripts\criar-usuario.ps1 -PrimeiraEmpresa -Cnpj 00.000.000/0000-00 -RazaoSocial "Minha Empresa LTDA" -Cpf 000.000.000-00 -Nome "Seu Nome" -Email voce@empresa.com.br
+
+.EXAMPLE
   .\scripts\criar-usuario.ps1 -PessoaId 42 -Email caio@empresa.com.br
 
 .EXAMPLE
@@ -63,11 +72,27 @@
 #>
 [CmdletBinding(DefaultParameterSetName = 'Novo')]
 param(
+    [Parameter(Mandatory = $true, ParameterSetName = 'Empresa')]
+    [switch]$PrimeiraEmpresa,
+
+    [Parameter(Mandatory = $true, ParameterSetName = 'Empresa')]
+    [string]$Cnpj,
+
+    [Parameter(Mandatory = $true, ParameterSetName = 'Empresa')]
+    [string]$RazaoSocial,
+
+    [Parameter(Mandatory = $true, ParameterSetName = 'Empresa')]
+    [string]$Cpf,
+
+    [Parameter(Mandatory = $true, ParameterSetName = 'Empresa')]
+    [string]$Nome,
+
     [Parameter(Mandatory = $true, ParameterSetName = 'Novo')]
     [ValidateRange(1, [long]::MaxValue)]
     [long]$PessoaId,
 
     [Parameter(Mandatory = $true, ParameterSetName = 'Novo')]
+    [Parameter(Mandatory = $true, ParameterSetName = 'Empresa')]
     [ValidatePattern('^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$')]
     [string]$Email,
 
@@ -124,7 +149,9 @@ if (-not $okVault) { throw "O Vault nao esta no ar ou nao tem o engine kawashi-s
 
 # 2. Cria pela propria API, sem servidor web, e encerra. O segredo volta por arquivo temporario.
 $arquivo = Join-Path ([IO.Path]::GetTempPath()) ("kw-convite-" + [guid]::NewGuid().ToString('N') + ".tmp")
-$argumentos = if ($PSCmdlet.ParameterSetName -eq 'Novo') {
+$argumentos = if ($PSCmdlet.ParameterSetName -eq 'Empresa') {
+    "--spring.main.web-application-type=none --app.criar-usuario.modo=empresa"
+} elseif ($PSCmdlet.ParameterSetName -eq 'Novo') {
     "--spring.main.web-application-type=none --app.criar-usuario.modo=novo --app.criar-usuario.pessoa-id=$PessoaId --app.criar-usuario.email=$Email"
 } elseif ($PSCmdlet.ParameterSetName -eq 'Vincular') {
     "--spring.main.web-application-type=none --app.criar-usuario.modo=vincular --app.criar-usuario.usuario-id=$UsuarioId --app.criar-usuario.empresa-id=$EmpresaId --app.criar-usuario.perfil=$Perfil"
@@ -133,12 +160,20 @@ $argumentos = if ($PSCmdlet.ParameterSetName -eq 'Novo') {
 }
 Write-Host "-> Criando o convite (a API sobe sem servidor web e encerra)..."
 $env:CRIAR_USUARIO_ARQUIVO = $arquivo
+if ($PSCmdlet.ParameterSetName -eq 'Empresa') {
+    # Por variavel de ambiente: espacos e acentos chegam inteiros, e o CPF nao fica na linha de comando do Java.
+    $env:CRIAR_USUARIO_CNPJ = $Cnpj
+    $env:CRIAR_USUARIO_RAZAO_SOCIAL = $RazaoSocial
+    $env:CRIAR_USUARIO_CPF = $Cpf
+    $env:CRIAR_USUARIO_NOME = $Nome
+    $env:CRIAR_USUARIO_EMAIL = $Email
+}
 try {
     Push-Location $raiz
     $saida = (cmd /c "mvn -q -o spring-boot:run `"-Dspring-boot.run.arguments=$argumentos`" 2>&1") -join "`n"
     $codigo = $LASTEXITCODE
 } finally {
-    Remove-Item Env:\CRIAR_USUARIO_ARQUIVO -ErrorAction SilentlyContinue
+    Remove-Item Env:\CRIAR_USUARIO_* -ErrorAction SilentlyContinue
     Pop-Location
 }
 
@@ -189,3 +224,7 @@ Write-Host ""
 Write-Host "== Convite criado (usuario $id) ==" -ForegroundColor Green
 Write-Host "Link no Vault: $caminho (campo link). Ele nao aparece aqui."
 Write-Host "Vale uma vez, por 24 horas. Depois que a pessoa cadastrar a passkey, apague o segredo do Vault."
+if ($PSCmdlet.ParameterSetName -eq 'Empresa') {
+    Write-Host "Para ele tambem criar as proximas empresas, no repositorio de regras:"
+    Write-Host "  infra\scripts\conceder-admin-plataforma.ps1 -Ambiente $ambiente -UsuarioId $id -Motivo `"primeiro administrador`""
+}

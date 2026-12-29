@@ -5,6 +5,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import br.com.kawashi.banco.compartilhado.Cnpj;
 import br.com.kawashi.banco.compartilhado.Cpf;
+import br.com.kawashi.banco.compartilhado.erros.RegraDeNegocioException;
 import br.com.kawashi.banco.empresa.Empresa;
 import br.com.kawashi.banco.empresa.EmpresaRequest;
 import br.com.kawashi.banco.empresa.EmpresaService;
@@ -55,9 +56,11 @@ public class ServicoDePlataforma {
     private final Autorizacao autorizacao;
     private final LogDeSeguranca log;
     private final br.com.kawashi.banco.email.Avisos avisos;
+    private final jakarta.validation.Validator validador;
 
     public ServicoDePlataforma(EmpresaService empresas, PessoaService pessoas, Usuarios usuarios, Autorizacao autorizacao,
-            LogDeSeguranca log, br.com.kawashi.banco.email.Avisos avisos) {
+            LogDeSeguranca log, br.com.kawashi.banco.email.Avisos avisos, jakarta.validation.Validator validador) {
+        this.validador = validador;
         this.avisos = avisos;
         this.empresas = empresas;
         this.pessoas = pessoas;
@@ -70,18 +73,43 @@ public class ServicoDePlataforma {
     public EmpresaCriada criarEmpresa(NovaEmpresa dados, String ip) {
         String quem = SessaoAtual.quemNoLog();
         long criador = SessaoAtual.doPedido().map(s -> s.usuarioId()).orElseThrow();
-        // O administrador da plataforma nao tem vinculo com a empresa nova: as conferencias de
+        Nascida nova = nascer(dados, criador, quem, true, ip);
+        return new EmpresaCriada(nova.empresaId(), nova.administrador().usuarioId(),
+                avisos.convite(nova.administrador().usuarioId(), nova.administrador().convite(), "CADASTRO", ip));
+    }
+
+    /**
+     * A primeira empresa de um ambiente novo, pelo scripts/criar-usuario.ps1: ainda nao ha ninguem que
+     * possa entrar no site para cria-la. Aqui nao passa pelo controlador, entao a validacao dos campos e
+     * feita na mao; e o convite volta para o script, que o guarda no Vault (nao vai por e-mail).
+     */
+    @Transactional
+    public Nascida criarPeloScript(NovaEmpresa dados, String quem) {
+        String problemas = validador.validate(dados).stream().map(v -> v.getMessage()).sorted().distinct()
+                .collect(java.util.stream.Collectors.joining("; "));
+        if (!problemas.isEmpty()) {
+            throw new RegraDeNegocioException(problemas);
+        }
+        return nascer(dados, null, quem, false, null);
+    }
+
+    /** O que nasceu: a empresa e o primeiro administrador, com o segredo do convite dele. */
+    public record Nascida(long empresaId, Usuarios.Criado administrador) {
+    }
+
+    private Nascida nascer(NovaEmpresa dados, Long criador, String quem, boolean porEmail, String ip) {
+        // Quem cria (a plataforma ou o script) nao tem vinculo com a empresa nova: as conferencias de
         // empresa e de permissao ficam desligadas so durante a criacao (ele ja foi conferido).
         return Autorizacao.semConferir(() -> {
             Empresa empresa = empresas.criar(new EmpresaRequest(dados.cnpj(), dados.razaoSocial(), dados.nomeFantasia()));
             long administrador = autorizacao.criarPerfisPadrao(empresa.getId(), quem);
             Pessoa pessoa = pessoas.criar(empresa.getId(), new PessoaRequest("COLABORADOR", "F", dados.administrador().cpf(),
                     dados.administrador().nome(), null, "Administrador"));
-            Usuarios.Criado usuario = usuarios.criar(pessoa.getId(), dados.administrador().email(), quem, true);
+            Usuarios.Criado usuario = usuarios.criar(pessoa.getId(), dados.administrador().email(), quem, porEmail);
             autorizacao.vincular(usuario.usuarioId(), empresa.getId(), administrador, quem);
             log.registrar("EMPRESA_CRIADA", criador, "empresa " + empresa.getId() + ", administrador: usuario " + usuario.usuarioId(),
                     ip, quem);
-            return new EmpresaCriada(empresa.getId(), usuario.usuarioId(), avisos.convite(usuario.usuarioId(), usuario.convite(), "CADASTRO", ip));
+            return new Nascida(empresa.getId(), usuario);
         });
     }
 }

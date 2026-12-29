@@ -151,6 +151,28 @@ class AutorizacaoApiTest {
                 + " AND USUARIO_ID = ?", Long.class, admin.usuarioId())).isEqualTo(2L);
     }
 
+    /** As 8 horas contam do login: trocar de empresa quantas vezes for nao renova o teto da sessao. */
+    @Test
+    void trocarDeEmpresaNaoRenovaOTetoDaSessao() throws Exception {
+        long outra = api.empresa();
+        String tabela = schemas.sessao("TOKEN");
+        jdbc.update("UPDATE " + tabela + " SET EXPIRA_EM = SYS_EXTRACT_UTC(SYSTIMESTAMP) + INTERVAL '4' MINUTE,"
+                + " EXPIRA_ABSOLUTO_EM = SYS_EXTRACT_UTC(SYSTIMESTAMP) + INTERVAL '5' MINUTE WHERE TOKEN_HASH = ?",
+                br.com.kawashi.banco.login.Tokens.hash(api.token()));
+        String tetoDoToken = "SELECT EXPIRA_ABSOLUTO_EM FROM " + tabela + " WHERE TOKEN_HASH = ?";
+        var teto = jdbc.queryForObject(tetoDoToken, java.sql.Timestamp.class, br.com.kawashi.banco.login.Tokens.hash(api.token()));
+
+        String token = api.token();
+        for (long empresa : new long[] {outra, admin.empresaId()}) {
+            token = JsonPath.read(Api.corpo(new Api(mvc, token).post("/api/auth/empresa", "{\"empresaId\":" + empresa + "}")
+                    .andExpect(status().isOk())), "$.token");
+            String hash = br.com.kawashi.banco.login.Tokens.hash(token);
+            assertThat(jdbc.queryForObject(tetoDoToken, java.sql.Timestamp.class, hash)).isEqualTo(teto);
+            assertThat(jdbc.queryForObject("SELECT EXPIRA_EM FROM " + tabela + " WHERE TOKEN_HASH = ?", java.sql.Timestamp.class, hash))
+                    .isBeforeOrEqualTo(teto);
+        }
+    }
+
     /** O centro do trabalho: UMA identidade, com um papel em cada empresa. O papel vem da empresa da sessao. */
     @Test
     void aMesmaPessoaEAdministradoraNumaEmpresaEConsultaNaOutra() throws Exception {

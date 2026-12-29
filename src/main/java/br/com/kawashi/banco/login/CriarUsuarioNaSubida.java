@@ -4,6 +4,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import br.com.kawashi.banco.autorizacao.ServicoDePlataforma;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
@@ -32,10 +34,12 @@ public class CriarUsuarioNaSubida implements ApplicationRunner {
 
     private final Usuarios usuarios;
     private final br.com.kawashi.banco.autorizacao.Autorizacao autorizacao;
+    private final ServicoDePlataforma plataforma;
     private final ConfigurableApplicationContext contexto;
 
     public CriarUsuarioNaSubida(Usuarios usuarios, br.com.kawashi.banco.autorizacao.Autorizacao autorizacao,
-            ConfigurableApplicationContext contexto) {
+            ServicoDePlataforma plataforma, ConfigurableApplicationContext contexto) {
+        this.plataforma = plataforma;
         this.usuarios = usuarios;
         this.autorizacao = autorizacao;
         this.contexto = contexto;
@@ -58,6 +62,17 @@ public class CriarUsuarioNaSubida implements ApplicationRunner {
                 convite = c.convite();
                 // A linha abaixo e lida pelo script: nao muda o formato sem mudar la.
                 LOG.info("USUARIO_CRIADO id={}: convite gravado no arquivo indicado.", c.usuarioId());
+            } else if ("empresa".equals(modo)) {
+                // Ambiente novo: a empresa, a pessoa e o usuario do primeiro administrador, de uma vez. Os dados
+                // vem por variavel de ambiente (acentos e espacos inteiros, e o CPF fora da linha de comando).
+                var dados = new ServicoDePlataforma.NovaEmpresa(System.getenv("CRIAR_USUARIO_CNPJ"),
+                        System.getenv("CRIAR_USUARIO_RAZAO_SOCIAL"), null,
+                        new ServicoDePlataforma.Administrador(System.getenv("CRIAR_USUARIO_CPF"),
+                                System.getenv("CRIAR_USUARIO_NOME"), System.getenv("CRIAR_USUARIO_EMAIL")));
+                ServicoDePlataforma.Nascida nova = plataforma.criarPeloScript(dados, "SCRIPT:CRIAR_USUARIO");
+                convite = nova.administrador().convite();
+                LOG.info("USUARIO_CRIADO id={}: administrador da empresa {}, convite gravado no arquivo indicado.",
+                        nova.administrador().usuarioId(), nova.empresaId());
             } else if ("convite".equals(modo)) {
                 long usuarioId = Long.parseLong(env.getRequiredProperty("app.criar-usuario.usuario-id").strip());
                 convite = usuarios.novoConvite(usuarioId, "SCRIPT", false);  // a equipe entrega (Vault)
@@ -78,7 +93,7 @@ public class CriarUsuarioNaSubida implements ApplicationRunner {
                 LOG.info("USUARIO_CRIADO id={}: vinculado a empresa {} como {}.", usuarioId, empresaId, perfil);
                 convite = "";
             } else {
-                throw new IllegalStateException("app.criar-usuario.modo deve ser 'novo', 'convite' ou 'vincular'.");
+                throw new IllegalStateException("app.criar-usuario.modo deve ser 'empresa', 'novo', 'convite' ou 'vincular'.");
             }
             Files.writeString(Path.of(arquivo), convite, StandardCharsets.US_ASCII);
         } catch (Exception ex) {

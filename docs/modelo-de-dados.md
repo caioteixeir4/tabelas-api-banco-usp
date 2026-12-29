@@ -121,7 +121,8 @@ tabela pode tudo nela, e o dono aqui é um schema em que ninguém loga.
   CONSULTA, e o administrador pode criar outros. O ADMINISTRADOR é `FIXO`: tem todas as permissões
   sem precisar de linhas, e o banco recusa renomeá-lo, desativá-lo ou dar e tirar permissão dele.
 - **`PERFIL_PERMISSAO`**: quais permissões cada perfil tem (N para N). Tirar uma permissão é
-  **desativar** a linha: a API não tem `DELETE` em nenhuma tabela da autorização.
+  **desativar** a linha: a API não tem `DELETE` em nenhuma tabela da autorização, e `PERFIL`,
+  `PERFIL_PERMISSAO` e `USUARIO_EMPRESA` recusam o `DELETE` até do DBA (`ORA-20116`).
 - **`USUARIO_EMPRESA`**: em quais empresas o usuário entra e com qual perfil em cada uma. É o
   **multiempresa**: o mesmo usuário pode ser administrador numa empresa e só consulta em outra, e
   sem uma linha ativa aqui ele não enxerga nada daquela empresa. A chave estrangeira do perfil é
@@ -166,7 +167,7 @@ Tudo aqui tem data de validade obrigatória. Quem apaga o vencido é um job do b
 (`KAWASHI_LIMPEZA_SESSAO_JOB`, todo dia às 3h30), não a API: a história está no schema `LOG`.
 
 - **`TOKEN`**: a sessão. Tem duas validades: `EXPIRA_EM`, que se renova enquanto há uso, e
-  `EXPIRA_ABSOLUTO_EM`, um teto que a renovação não ultrapassa. `PASSKEY_ID` diz com qual passkey
+  `EXPIRA_ABSOLUTO_EM`, um teto que a renovação não ultrapassa e que a troca de empresa herda. `PASSKEY_ID` diz com qual passkey
   entrou (remover a passkey derruba as sessões dela). `ESCOPO` é `COMPLETO`, `CADASTRAR_PASSKEY`
   (entrou com código de recuperação) ou `CONFIGURAR_2FA` (administrador que entrou com senha e ainda
   não tem 2FA: só consegue ativá-lo). `REVOGADO_EM` e `MOTIVO_REVOGACAO` marcam o fim. `VERIFICADO_EM`

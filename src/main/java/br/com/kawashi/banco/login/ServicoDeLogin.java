@@ -362,7 +362,8 @@ public class ServicoDeLogin {
         }
         // Revoga antes de emitir: o limite de sessoes nao derruba outra sessao por causa desta troca.
         tokens.revogar(sessao.tokenId(), "TROCA_EMPRESA");
-        Tokens.TokenEmitido token = tokens.emitir(sessao.usuarioId(), sessao.passkeyId(), sessao.escopo(), ip, parametros.atuais(), empresaId);
+        Tokens.TokenEmitido token = tokens.emitir(sessao.usuarioId(), sessao.passkeyId(), sessao.escopo(), ip, parametros.atuais(),
+                empresaId, false, sessao.tokenId());
         tokens.herdarConfirmacao(sessao.tokenId(), token.id());
         log.registrar("EMPRESA_ESCOLHIDA", sessao.usuarioId(), "empresa " + empresaId, ip, LogDeSeguranca.quem(sessao.usuarioId()));
         return new Entrou(token, null);

@@ -17,8 +17,8 @@ import org.springframework.stereotype.Component;
  *   <li>no banco so fica o <b>SHA-256</b>: quem le a tabela nao consegue usar o token;</li>
  *   <li>o token nunca chega ao navegador: quem o guarda e o BFF, do lado do servidor;</li>
  *   <li>validade <b>deslizante com teto</b>: cada uso empurra o vencimento ({@code TOKEN_MINUTOS})
- *       sem passar do teto ({@code TOKEN_TETO_HORAS} depois do login). A renovacao e gravada no
- *       maximo uma vez por minuto;</li>
+ *       sem passar do teto ({@code TOKEN_TETO_HORAS} depois do login; trocar de empresa herda o teto).
+ *       A renovacao e gravada no maximo uma vez por minuto;</li>
  *   <li>no maximo {@code SESSOES_MAXIMAS} sessoes ativas: a seguinte derruba a mais antiga;</li>
  *   <li>o token guarda com qual passkey a sessao foi aberta: remover a passkey derruba as sessoes
  *       dela;</li>
@@ -72,6 +72,15 @@ public class Tokens {
      */
     public TokenEmitido emitir(long usuarioId, Long passkeyId, String escopo, String ip, ParametrosDeSeguranca.Parametros p,
             Long empresaId, boolean confirmada) {
+        return emitir(usuarioId, passkeyId, escopo, ip, p, empresaId, confirmada, null);
+    }
+
+    /**
+     * Emite um token. {@code continuaDe}: o token que este substitui na MESMA sessao (troca de empresa,
+     * 2FA recem-ativado). O teto e herdado dele: as 8 horas contam do login, e trocar de token nao as renova.
+     */
+    public TokenEmitido emitir(long usuarioId, Long passkeyId, String escopo, String ip, ParametrosDeSeguranca.Parametros p,
+            Long empresaId, boolean confirmada, Long continuaDe) {
         // Trava a linha do usuario ate o fim da transacao: dois logins ao mesmo tempo contam as sessoes
         // um depois do outro, e o limite nao estoura. (Fora de transacao a trava nao segura nada:
         // quem chama emitir esta sempre numa, ver ServicoDeLogin.)
@@ -87,11 +96,14 @@ public class Tokens {
         }
         String token = PREFIXO + Aleatorio.base64Url32();
         String hash = hash(token);
+        String agora = "SYS_EXTRACT_UTC(SYSTIMESTAMP)";
+        String teto = agora + " + NUMTODSINTERVAL(?, 'HOUR')";
+        teto = "LEAST(" + teto + ", NVL((SELECT EXPIRA_ABSOLUTO_EM FROM " + schemas.sessao("TOKEN") + " WHERE ID = ?), " + teto + "))";
         jdbc.update("INSERT INTO " + schemas.sessao("TOKEN")
                 + " (USUARIO_ID, PASSKEY_ID, TOKEN_HASH, ESCOPO, EXPIRA_EM, EXPIRA_ABSOLUTO_EM, IP_ORIGEM, EMPRESA_ID, VERIFICADO_EM) VALUES (?, ?, ?, ?,"
-                + " LEAST(SYS_EXTRACT_UTC(SYSTIMESTAMP) + NUMTODSINTERVAL(?, 'MINUTE'), SYS_EXTRACT_UTC(SYSTIMESTAMP) + NUMTODSINTERVAL(?, 'HOUR')),"
-                + " SYS_EXTRACT_UTC(SYSTIMESTAMP) + NUMTODSINTERVAL(?, 'HOUR'), ?, ?, CASE WHEN ? = 1 THEN SYS_EXTRACT_UTC(SYSTIMESTAMP) END)",
-                usuarioId, passkeyId, hash, escopo, p.tokenMinutos(), p.tokenTetoHoras(), p.tokenTetoHoras(), ip, empresaId, confirmada ? 1 : 0);
+                + " LEAST(" + agora + " + NUMTODSINTERVAL(?, 'MINUTE'), " + teto + "), " + teto + ", ?, ?, CASE WHEN ? = 1 THEN " + agora + " END)",
+                usuarioId, passkeyId, hash, escopo, p.tokenMinutos(), p.tokenTetoHoras(), continuaDe, p.tokenTetoHoras(),
+                p.tokenTetoHoras(), continuaDe, p.tokenTetoHoras(), ip, empresaId, confirmada ? 1 : 0);
         return jdbc.queryForObject("SELECT ID, ESCOPO, EXPIRA_EM, EXPIRA_ABSOLUTO_EM FROM " + schemas.sessao("TOKEN")
                 + " WHERE TOKEN_HASH = ?", (r, n) -> new TokenEmitido(r.getLong(1), token, r.getString(2),
                         r.getTimestamp(3).toLocalDateTime(), r.getTimestamp(4).toLocalDateTime()), hash);

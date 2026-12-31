@@ -771,10 +771,10 @@ flowchart TB
 |---|---|---|---|
 | **S**poofing: passar-se por outro | senha vazada; passkey clonada; token inventado | 2FA por risco, contador da passkey, token aleatório de 256 bits guardado como hash | C01 a C10, C12; `SenhaApiTest`, `PasskeyApiTest` |
 | **T**ampering: alterar dados | levar um valor cifrado para outra coluna; mexer no log | cifra autenticada com contexto; corrente de hash e âncora | C28; `Test-SchemaLogSomenteInsercao`, `Test-AncoraDoLog` |
-| **R**epudiation: negar o que fez | "não fui eu que dei esse cargo" | gatilho grava quem, de, para e quando; `LOG_ACESSO` com a conta e o IP | C21, C24, C26 |
-| **I**nformation disclosure: ver o que não deve | empresa A lendo a B; Infra lendo clientes | sessão presa à empresa e 404; cada cargo vê só os dados que o administrador marcou; máscara e revelação registrada; VPD | C13 a C20; `VisaoDePessoasApiTest`, `Test-VpdInfra` |
+| **R**epudiation: negar o que fez | "não fui eu que dei esse cargo" | gatilho grava quem, de, para e quando; `LOG_ACESSO` com a conta e o IP | C21, C24, C26, C35, C40 |
+| **I**nformation disclosure: ver o que não deve | empresa A lendo a B; Infra lendo clientes | sessão presa à empresa e 404; cada cargo vê só os dados que o administrador marcou; máscara e revelação registrada; VPD | C13 a C20, C29 a C33; `VisaoDePessoasApiTest`, `Test-VpdInfra` |
 | **D**enial of service: derrubar | robô testando senhas; corpo gigante | limites por IP no BFF e na API; 64 KB por corpo; a conta bloqueada ainda entra com passkey | C08, C09; `LimiteDePedidosTest` |
-| **E**levation of privilege: ganhar poder | consulta se promovendo; empresa sem administrador | só o administrador libera a gestão de acessos, e quem a recebe não aumenta o próprio poder; o banco confere o autor de cada mudança; confirmação recente | C22, C23, C25; `Test-Autorizacao` |
+| **E**levation of privilege: ganhar poder | consulta se promovendo; empresa sem administrador | só o administrador libera a gestão de acessos, e quem a recebe não aumenta o próprio poder; o banco confere o autor de cada mudança; confirmação recente | C22, C23, C25, C34 a C41; `Test-Autorizacao` |
 
 Uma negação de serviço em volume, na rede, não é tratada aqui: é papel do proxy ou da nuvem na frente
 do BFF.

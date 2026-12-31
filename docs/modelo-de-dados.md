@@ -209,20 +209,20 @@ Tudo aqui tem data de validade obrigatória. Quem apaga o vencido é um job do b
   recuperação, confirmação), certa ou errada, com o IP e o **motivo** da recusa, que o usuário nunca
   vê. É também dela que sai o bloqueio da senha da conta (as falhas recentes daquele usuário).
 
-Duas proteções contra adulteração (valem para `LOG_ALTERACAO` e `LOG_SEGURANCA`):
+Duas proteções contra adulteração (valem para `LOG_ALTERACAO`, `LOG_SEGURANCA` e `LOG_PERMISSAO`):
 
 1. **A conta da API só insere e lê neste schema.** Sem `UPDATE` nem `DELETE`, nem a própria API (ou
    quem a invadir) consegue alterar ou apagar o histórico. Ninguém loga no schema de log.
 2. **Encadeamento por hash.** Um gatilho do banco, e não a API, numera cada linha sem buraco
    (`ORDEM`), carimba a hora do servidor e grava o `HASH` da linha junto com o da anterior
    (`HASH_ANTERIOR`). A tabela interna `LOG_CADEIA` guarda o último número e o último hash. Apagar ou
-   alterar uma linha quebra a corrente, e as views `V_LOG_ALTERACAO_QUEBRAS` e
-   `V_LOG_SEGURANCA_QUEBRAS` apontam onde (inclusive linhas apagadas no fim).
+   alterar uma linha quebra a corrente, e as views `V_LOG_ALTERACAO_QUEBRAS`, `V_LOG_SEGURANCA_QUEBRAS`
+   e `V_LOG_PERMISSAO_QUEBRAS` apontam onde (inclusive linhas apagadas no fim).
 
 Quem tem DBA conseguiria recalcular a corrente inteira e enganar a view. Para isso existe a **âncora**:
 o script `ancorar-log.ps1`, no repositório de regras, guarda no Vault o número e o hash da última
-linha do `LOG_ALTERACAO`, e a conferência compara o banco com o Vault. Alterar o passado passa a
-exigir mexer nos dois. (A âncora do `LOG_SEGURANCA` ainda não existe.) No desenvolvimento o Vault roda
+linha de cada um dos três logs, e a conferência compara o banco com o Vault. Alterar o passado passa a
+exigir mexer nos dois. No desenvolvimento o Vault roda
 em memória e usa a mesma credencial do DBA; em produção a âncora precisa ficar fora do alcance de quem
 administra o banco.
 

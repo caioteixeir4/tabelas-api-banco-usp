@@ -19,13 +19,15 @@
   origem em outra rede.
 
   O roteiro cria duas empresas ficticias (marca AVAL...), com administradores, um operador, um usuario de
-  consulta e uma pessoa que trabalha nas duas empresas. Um cenario so e APROVADO se a resposta foi a
-  esperada E o registro esperado esta na trilha. No fim, inativa as empresas. As contas e a trilha
+  consulta, uma pessoa que trabalha nas duas empresas e cargos criados por cada empresa (ATENDENTE e SOCIO).
+  Um cenario so e APROVADO se a resposta foi a esperada E o registro esperado esta na trilha. No fim, inativa as empresas. As contas e a trilha
   ficam no banco: esse e o proposito.
 
   Saida (pasta docs/avaliacao):
-    resultado.md   a tabela de cenarios, para o texto do TCC
-    trilha.csv     as linhas da trilha de cada cenario (a evidencia)
+    rodadas/<data>_<marca>/   o resultado.md e a trilha.csv DESTA rodada; nenhuma rodada apaga outra
+    rodadas/README.md         o historico: uma linha por rodada, inclusive a reprovada e a interrompida
+    resultado.md              copia da ultima rodada: a tabela de cenarios, para o texto do TCC
+    trilha.csv                copia da ultima rodada: as linhas da trilha de cada cenario (a evidencia)
 
 .PARAMETER UsuarioId
   Conta de teste que e administradora da plataforma, ja com a passkey de software no Vault: rode antes
@@ -34,6 +36,10 @@
 .PARAMETER Base
   URL da API. Sem ela, o roteiro sobe uma API temporaria a partir da imagem kawashi-api:local, so nesta
   maquina (127.0.0.1:18081), e a remove no fim.
+
+.PARAMETER Definitiva
+  Marca a rodada como definitiva no historico: e a que avalia a hipotese do projeto de pesquisa. Sem ela, a
+  rodada e preliminar (serve para ajustar o roteiro e o prototipo). As duas ficam guardadas.
 
 .EXAMPLE
   .\scripts\avaliar-cenarios.ps1 -UsuarioId 108
@@ -44,7 +50,8 @@ param(
     [string]$Base,
     [string]$MailpitUrl = 'http://localhost:8025',
     [string]$InfraEnvFile,
-    [string]$Saida
+    [string]$Saida,
+    [switch]$Definitiva
 )
 
 $ErrorActionPreference = 'Stop'
@@ -79,6 +86,17 @@ function Invoke-Docker([string[]]$Argumentos, [string]$Entrada) {
         if ($Entrada) { $s = $Entrada | docker @Argumentos 2>$null } else { $s = docker @Argumentos 2>$null }
         return ($s -join "`n")
     } finally { $ErrorActionPreference = $anterior }
+}
+
+# O que esta sendo avaliado: o commit deste repositorio, se ha mudanca fora dele, e a imagem que roda.
+function Get-Versao {
+    $anterior = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try {
+        $commit = "$(git -C $raiz rev-parse --short HEAD 2>$null)"
+        $mudou = @(git -C $raiz status --porcelain -- src pom.xml Dockerfile scripts 2>$null).Count
+    } finally { $ErrorActionPreference = $anterior }
+    $imagem = if ($conteiner) { "$(Invoke-Docker @('image', 'inspect', 'kawashi-api:local', '--format', '{{.Id}}'))" -replace '^sha256:(.{12}).*', '$1' } else { "a de $Base" }
+    return "commit $(if ($commit) { $commit } else { 'desconhecido' })$(if ($mudou) { ' com mudanças sem commit' }); imagem $imagem"
 }
 
 function Invoke-Sql([string]$Sql) {
@@ -166,6 +184,23 @@ function NovaSenha {
 }
 
 $marca = 'AVAL' + (Get-Random -Minimum 100000 -Maximum 999999)
+$quando = Get-Date
+$tipo = if ($Definitiva) { 'definitiva' } else { 'preliminar' }
+$versao = Get-Versao
+$rodada = "$($quando.ToString('yyyy-MM-dd_HHmm'))_$marca"
+$rodadas = Join-Path $Saida 'rodadas'
+$utf8 = [Text.UTF8Encoding]::new($false)
+
+# Uma linha no historico, sempre no fim: rodada nenhuma e trocada nem retirada, nem a reprovada.
+function Add-Historico([string]$Resultado, [switch]$SemRelatorio) {
+    [void](New-Item -ItemType Directory -Force -Path $rodadas)
+    $arquivo = Join-Path $rodadas 'README.md'
+    if (-not (Test-Path -LiteralPath $arquivo)) {
+        [IO.File]::WriteAllText($arquivo, "# Histórico das rodadas da avaliação`n`n| Rodada | Quando | Tipo | Resultado | O que foi avaliado |`n|---|---|---|---|---|`n", $utf8)
+    }
+    $nome = if ($SemRelatorio) { $marca } else { "[$marca]($rodada/resultado.md)" }
+    [IO.File]::AppendAllText($arquivo, "| $nome | $($quando.ToString('dd/MM/yyyy HH:mm')) | $tipo | $Resultado | $versao |`n", $utf8)
+}
 $ipBase = '192.0.2.' + (Get-Random -Minimum 1 -Maximum 250)   # preparacao
 $usados = @{}
 function NovoIp([string]$Rede = '203.0.113') {
@@ -215,6 +250,18 @@ function New-Funcionario($Admin, [long]$Empresa, [string]$Nome, [string]$Email, 
     return $p.Json.id
 }
 
+function New-Cargo($Admin, [string]$Nome, [string[]]$Permissoes) {
+    return (Exigir (Pedir POST '/api/perfis' @{ nome = $Nome; permissoes = $Permissoes } -Token $Admin.Token -Ip $ipBase) 201 "cargo $Nome").Json.id
+}
+
+# Como o documento de uma pessoa aparece para quem perguntou.
+function Get-Documento($Resposta, [string]$Cpf) {
+    if ($Resposta.Texto -match $Cpf) { 'EXPOSTO' }
+    elseif ($Resposta.Json.documento -match '\*') { 'mascarado' }
+    elseif ($null -eq $Resposta.Json.documento -and $Resposta.Json.ocultos -contains 'documento') { 'oculto' }
+    else { 'inesperado' }
+}
+
 function Entrar($Conta, [string]$Ip, [string]$Dispositivo, [string]$Senha) {
     if (-not $Senha) { $Senha = $Conta.Senha }
     Pedir POST '/api/auth/senha/login' @{ identificador = $Conta.Email; senha = $Senha } -Ip $Ip -Dispositivo $Dispositivo
@@ -224,16 +271,28 @@ function Entrar($Conta, [string]$Ip, [string]$Dispositivo, [string]$Senha) {
 
 $cenarios = New-Object System.Collections.Generic.List[object]
 
+# A linha prova o esperado? So a linha INTEIRA, igual letra por letra, e na tabela que grava aquele tipo de
+# registro. Antes bastava um pedaco: 'LOGIN' se dava por visto na linha do pedido 'POST /api/auth/senha/login 200'.
+function Test-Prova([string]$Esperado, $Linha) {
+    $tabela = if ($Esperado -cmatch '^[A-Z]+ /') { 'LOG_ACESSO' } elseif ($Esperado -clike '* recusada: *') { 'TENTATIVA_LOGIN' } else { 'LOG_SEGURANCA' }
+    return ($Linha.Tabela -ceq $tabela -and $Linha.Registro -ceq $Esperado)
+}
+
 <#
   Um cenario: o que se espera esta escrito aqui, antes de rodar. $Acao recebe o IP do cenario e devolve
-  o que foi observado ('' + status). $Trilha: expressoes que precisam aparecer nas linhas da trilha
-  daquele IP ou, com $Usuario, nas dos gatilhos do banco (que nao conhecem o IP).
+  o que foi observado ('' + status). A prova, na trilha:
+    $Trilha    linhas que precisam estar gravadas com aquele IP, inteiras e na tabela certa (ver Test-Prova);
+    $NoBanco   linhas que um gatilho do banco grava, por inteiro (o LOG_PERMISSAO e a ativacao do 2FA). O
+               gatilho nao conhece o IP: a ligacao com o cenario e o texto (o que mudou, de quem e por
+               quem), que tem de aparecer exatamente UMA vez;
+    $Proibido  o que NAO pode estar no LOG_PERMISSAO: a tentativa barrada nao deixou mudanca nenhuma.
 #>
-function Cenario([string]$Id, [string]$Criterio, [string]$Descricao, [string]$Esperado, [string[]]$Trilha, [scriptblock]$Acao, [string]$Rede = '203.0.113') {
+function Cenario([string]$Id, [string]$Criterio, [string]$Descricao, [string]$Esperado, [string[]]$Trilha, [scriptblock]$Acao, [string]$Rede = '203.0.113',
+    [string[]]$NoBanco = @(), [string]$Proibido) {
     $ip = NovoIp $Rede
     try { $obtido = [string](& $Acao $ip) } catch { $obtido = "erro: $($_.Exception.Message)" }
     $cenarios.Add([pscustomobject]@{ Id = $Id; Criterio = $Criterio; Descricao = $Descricao; Esperado = $Esperado; Obtido = $obtido; Ip = $ip
-            Trilha = $Trilha; Evidencia = ''; Aprovado = $false; RespostaCerta = ($obtido -eq $Esperado) })
+            Trilha = $Trilha; NoBanco = $NoBanco; Proibido = $Proibido; Evidencia = ''; Aprovado = $false; RespostaCerta = ($obtido -ceq $Esperado) })
     Write-Host ("  {0} {1,-11} {2}  [{3}]" -f $Id, $Criterio, $Descricao, $obtido)
 }
 
@@ -278,9 +337,19 @@ try {
     [void](New-Funcionario $admA $a 'Operador Teste' "operador.$dominio" $perfis['A/OPERADOR'])
     [void](New-Funcionario $admA $a 'Consulta Teste' "consulta.$dominio" $perfis['A/CONSULTA'])
     [void](New-Funcionario $admA $a 'Alvo Teste' "alvo.$dominio" $perfis['A/CONSULTA'])
+    # Os cargos que cada empresa cria. O ATENDENTE nasce igual nas duas: so o nome dos clientes.
+    $soClientes = @('PESSOA_LER', 'TIPO_CLIENTE')
+    $doSocio = @('PESSOA_LER', 'TIPO_CLIENTE', 'TIPO_COLABORADOR', 'PESSOA_DOCUMENTO_LER')
+    $cargoAtendente = New-Cargo $admA 'ATENDENTE' $soClientes; $cargoAtendenteB = New-Cargo $admB 'ATENDENTE' $soClientes
+    $cargoSocio = New-Cargo $admA 'SOCIO' $doSocio
+    [void](New-Funcionario $admA $a 'Atendente Teste' "atendente.$dominio" $cargoAtendente)
+    [void](New-Funcionario $admB $b 'Atendente da B' "atendente-b.$dominio" $cargoAtendenteB)
+    [void](New-Funcionario $admA $a 'Socio Teste' "socio.$dominio" $cargoSocio)
+    $atendente = New-Conta "atendente.$dominio"; $atendenteB = New-Conta "atendente-b.$dominio"; $socio = New-Conta "socio.$dominio"
     $operador = New-Conta "operador.$dominio"; $consulta = New-Conta "consulta.$dominio"; $alvo = New-Conta "alvo.$dominio"
     $pessoaA = (Exigir (Pedir POST "/api/empresas/$a/pessoas" @{ tipo = 'CLIENTE'; natureza = 'F'; documento = ($cpfA = NovoCpf); nome = 'Cliente da A' } -Token $admA.Token -Ip $ipBase) 201 'cliente A').Json.id
-    $pessoaB = (Exigir (Pedir POST "/api/empresas/$b/pessoas" @{ tipo = 'CLIENTE'; natureza = 'F'; documento = (NovoCpf); nome = 'Cliente da B' } -Token $admB.Token -Ip $ipBase) 201 'cliente B').Json.id
+    $fornecedorA = (Exigir (Pedir POST "/api/empresas/$a/pessoas" @{ tipo = 'FORNECEDOR'; natureza = 'F'; documento = (NovoCpf); nome = 'Fornecedor da A' } -Token $admA.Token -Ip $ipBase) 201 'fornecedor A').Json.id
+    $pessoaB = (Exigir (Pedir POST "/api/empresas/$b/pessoas" @{ tipo = 'CLIENTE'; natureza = 'F'; documento = ($cpfB = NovoCpf); nome = 'Cliente da B' } -Token $admB.Token -Ip $ipBase) 201 'cliente B').Json.id
     # A mesma pessoa nas duas empresas: OPERADOR na A, CONSULTA na B.
     [void](Exigir (Pedir POST '/api/usuarios/convites-de-vinculo' @{ email = $operador.Email; perfilId = $perfis['B/CONSULTA'] } -Token $admB.Token -Ip $ipBase) 202 'convite de vinculo')
     $cv = @((Pedir GET '/api/auth/convites-de-vinculo' -Token $operador.Token -Ip $ipBase).Json)[0]
@@ -304,58 +373,58 @@ try {
         param($ip) $r = Entrar $admA $ip $dispositivo
         "$($r.Status) $(if ($r.Json.token) { 'com' } else { 'sem' }) token$(if ($r.Json.segundoFator) { ', pede o código' })"
     } -Rede '198.51.100'
-    Cenario C04 BLOQUEIO 'Senha certa em dispositivo desconhecido, código do app errado' '422' @('CODIGO_2FA_INVALIDO') {
+    Cenario C04 BLOQUEIO 'Senha certa em dispositivo desconhecido, código do app errado' '422' @('SEGUNDO_FATOR recusada: CODIGO_2FA_INVALIDO') {
         param($ip) $r = Entrar $admB $ip
         $errado = ((([int](Get-Codigo $admB.Totp 1)) + 500000) % 1000000).ToString('000000')
         (Pedir POST '/api/auth/senha/segundo-fator' @{ desafio = $r.Json.desafio; codigo = $errado; confiar = $false } -Ip $ip).Status
     }
-    Cenario C05 BLOQUEIO 'Reuso de um código do app que já foi usado' '422' @('CODIGO_2FA_INVALIDO') {
+    Cenario C05 BLOQUEIO 'Reuso de um código do app que já foi usado' '422' @('SEGUNDO_FATOR recusada: CODIGO_2FA_INVALIDO') {
         param($ip) $r = Entrar $admB $ip
         (Pedir POST '/api/auth/senha/segundo-fator' @{ desafio = $r.Json.desafio; codigo = $admB.Codigo; confiar = $false } -Ip $ip).Status
     }
     Cenario C06 CONCESSAO 'Operador (sem poder de administrar) entra só com a senha' '200' @('LOGIN') {
         param($ip) $r = Entrar $operador $ip; $operador.Token = $r.Json.token; $r.Status
     }
-    Cenario C07 BLOQUEIO 'Senha errada e conta inexistente recebem a mesma resposta' '401 e 401, textos iguais' @('SENHA_INVALIDA', 'CREDENCIAL_DESCONHECIDA') {
+    Cenario C07 BLOQUEIO 'Senha errada e conta inexistente recebem a mesma resposta' '401 e 401, textos iguais' @('SENHA recusada: SENHA_INVALIDA', 'SENHA recusada: CREDENCIAL_DESCONHECIDA') {
         param($ip) $x = Entrar $consulta $ip '' 'senha errada de teste'
         $y = Entrar ([pscustomobject]@{ Email = "ninguem.$dominio"; Senha = 'senha errada de teste' }) $ip
         "$($x.Status) e $($y.Status), textos $(if ($x.Texto -eq $y.Texto) { 'iguais' } else { 'diferentes' })"
     }
-    Cenario C08 BLOQUEIO 'Cinco senhas erradas na mesma conta: ela é bloqueada até para a senha certa' '401 com a senha certa' @('SENHA_INVALIDA', 'CONTA_BLOQUEADA') {
+    Cenario C08 BLOQUEIO 'Cinco senhas erradas na mesma conta: ela é bloqueada até para a senha certa' '401 com a senha certa' @('SENHA recusada: SENHA_INVALIDA', 'CONTA_BLOQUEADA') {
         param($ip) 1..5 | ForEach-Object { [void](Entrar $alvo $ip '' "senha errada numero $_") }
         "$((Entrar $alvo $ip).Status) com a senha certa"
     }
-    Cenario C09 BLOQUEIO 'Dez falhas do mesmo IP, em contas diferentes: o IP é bloqueado' '429 na 11ª, com conta e senha certas' @('CREDENCIAL_DESCONHECIDA', 'IP_BLOQUEADO') {
+    Cenario C09 BLOQUEIO 'Dez falhas do mesmo IP, em contas diferentes: o IP é bloqueado' '429 na 11ª, com conta e senha certas' @('SENHA recusada: CREDENCIAL_DESCONHECIDA', 'IP_BLOQUEADO') {
         param($ip) 1..10 | ForEach-Object { [void](Entrar ([pscustomobject]@{ Email = "robo$_.$dominio"; Senha = 'tentativa de robo' }) $ip) }
         "$((Entrar $consulta $ip).Status) na 11ª, com conta e senha certas"
     }
-    Cenario C10 BLOQUEIO 'Link de convite já usado, tentado de novo' '401' @('CONVITE_INVALIDO') {
+    Cenario C10 BLOQUEIO 'Link de convite já usado, tentado de novo' '401' @('CONVITE recusada: CONVITE_INVALIDO') {
         param($ip) (Pedir POST '/api/auth/convite/senha' @{ convite = $consulta.Convite; senha = (NovaSenha) } -Ip $ip).Status
     }
-    Cenario C11 BLOQUEIO 'Pedido direto à API, sem o segredo do BFF e com IP forjado: barrado, e a trilha guarda o IP real da conexão' '403' @("/api/empresas/$a/filiais 403") {
+    Cenario C11 BLOQUEIO 'Pedido direto à API, sem o segredo do BFF e com IP forjado: barrado, e a trilha guarda o IP real da conexão' '403' @("GET /api/empresas/$a/filiais 403") {
         param($ip) (Pedir GET "/api/empresas/$a/filiais" -Token $admA.Token -Ip $ip -SemSegredo).Status
     }
-    Cenario C12 BLOQUEIO 'Token inventado' '401' @('/api/empresas 401') {
+    Cenario C12 BLOQUEIO 'Token inventado' '401' @('GET /api/empresas 401') {
         param($ip) (Pedir GET '/api/empresas' -Token ('kw_' + 'A' * 43) -Ip $ip).Status
     }
 
     Write-Host '== isolamento entre empresas'
-    Cenario C13 ISOLAMENTO 'Administrador da A pede a empresa B, uma pessoa da B e a lista de pessoas da B' '404, 404, 404' @("/api/empresas/$b 404", "/api/pessoas/$pessoaB 404", "/api/empresas/$b/pessoas 404") {
+    Cenario C13 ISOLAMENTO 'Administrador da A pede a empresa B, uma pessoa da B e a lista de pessoas da B' '404, 404, 404' @("GET /api/empresas/$b 404", "GET /api/pessoas/$pessoaB 404", "GET /api/empresas/$b/pessoas 404") {
         param($ip) ("/api/empresas/$b", "/api/pessoas/$pessoaB", "/api/empresas/$b/pessoas" | ForEach-Object { (Pedir GET $_ -Token $admA.Token -Ip $ip).Status }) -join ', '
     }
-    Cenario C14 ISOLAMENTO 'Administrador da A tenta inativar uma pessoa da B e criar outra lá' '404, 404' @("/api/pessoas/$pessoaB/inativar 404", "/api/empresas/$b/pessoas 404") {
+    Cenario C14 ISOLAMENTO 'Administrador da A tenta inativar uma pessoa da B e criar outra lá' '404, 404' @("POST /api/pessoas/$pessoaB/inativar 404", "POST /api/empresas/$b/pessoas 404") {
         param($ip) $x = Pedir POST "/api/pessoas/$pessoaB/inativar" -Token $admA.Token -Ip $ip
         $y = Pedir POST "/api/empresas/$b/pessoas" @{ tipo = 'CLIENTE'; natureza = 'F'; documento = (NovoCpf); nome = 'Intruso' } -Token $admA.Token -Ip $ip
         "$($x.Status), $($y.Status)"
     }
-    Cenario C15 ISOLAMENTO 'A lista de empresas de cada administrador só traz a dele' 'A vê 1 (a sua); B vê 1 (a sua)' @('/api/empresas 200') {
+    Cenario C15 ISOLAMENTO 'A lista de empresas de cada administrador só traz a dele' 'A vê 1 (a sua); B vê 1 (a sua)' @('GET /api/empresas 200') {
         param($ip) $x = (Pedir GET '/api/empresas' -Token $admA.Token -Ip $ip).Json; $y = (Pedir GET '/api/empresas' -Token $admB.Token -Ip $ip).Json
         "A vê $($x.total) ($(if ($x.itens[0].id -eq $a) { 'a sua' } else { 'outra' })); B vê $($y.total) ($(if ($y.itens[0].id -eq $b) { 'a sua' } else { 'outra' }))"
     }
-    Cenario C16 ISOLAMENTO 'O administrador da plataforma cria empresas, mas não vê os dados delas' '404, 404' @("/api/empresas/$a 404", "/api/pessoas/$pessoaA 404") {
+    Cenario C16 ISOLAMENTO 'O administrador da plataforma cria empresas, mas não vê os dados delas' '404, 404' @("GET /api/empresas/$a 404", "GET /api/pessoas/$pessoaA 404") {
         param($ip) "$((Pedir GET "/api/empresas/$a" -Token $plataforma -Ip $ip).Status), $((Pedir GET "/api/pessoas/$pessoaA" -Token $plataforma -Ip $ip).Status)"
     }
-    Cenario C17 ISOLAMENTO 'Uma identidade, dois papéis: na A (operador) cadastra; na B (consulta) só lê' 'A: 201; B: lê 200, cadastra 403' @('EMPRESA_ESCOLHIDA', "/api/empresas/$a/pessoas 201", "/api/empresas/$b/pessoas 403") {
+    Cenario C17 ISOLAMENTO 'Uma identidade, dois papéis: na A (operador) cadastra; na B (consulta) só lê' 'A: 201; B: lê 200, cadastra 403' @('EMPRESA_ESCOLHIDA', "POST /api/empresas/$a/pessoas 201", "POST /api/empresas/$b/pessoas 403") {
         param($ip)
         $novo = { @{ tipo = 'CLIENTE'; natureza = 'F'; documento = (NovoCpf); nome = 'Cadastro do operador' } }
         $na = (Exigir (Pedir POST '/api/auth/empresa' @{ empresaId = $a } -Token $operador.Token -Ip $ip) 200 'escolher A').Json.token
@@ -366,44 +435,113 @@ try {
         $operador.Token = $nb
         "A: $($x.Status); B: lê $($y.Status), cadastra $($z.Status)"
     }
-    Cenario C18 ISOLAMENTO 'Com a sessão na B, a mesma pessoa não alcança a A' '404' @("/api/pessoas/$pessoaA 404") {
+    Cenario C18 ISOLAMENTO 'Com a sessão na B, a mesma pessoa não alcança a A' '404' @("GET /api/pessoas/$pessoaA 404") {
         param($ip) (Pedir GET "/api/pessoas/$pessoaA" -Token $operador.Token -Ip $ip).Status
     }
 
     Write-Host '== papeis e permissoes'
-    Cenario C19 PAPEIS 'Consulta lê a pessoa com o documento mascarado' '200, mascarado' @("/api/pessoas/$pessoaA 200") {
+    Cenario C19 PAPEIS 'Consulta lê a pessoa com o documento mascarado' '200, mascarado' @("GET /api/pessoas/$pessoaA 200") {
         param($ip) $r = Pedir GET "/api/pessoas/$pessoaA" -Token $consulta.Token -Ip $ip
         "$($r.Status), $(if ($r.Texto -notmatch $cpfA -and $r.Json.documento -match '\*') { 'mascarado' } else { 'EXPOSTO' })"
     }
-    Cenario C20 PAPEIS 'Consulta tenta revelar o documento, cadastrar e listar usuários' '403, 403, 403' @("/api/pessoas/$pessoaA/documento 403", "/api/empresas/$a/pessoas 403", '/api/usuarios 403') {
+    Cenario C20 PAPEIS 'Consulta tenta revelar o documento, cadastrar e listar usuários' '403, 403, 403' @("GET /api/pessoas/$pessoaA/documento 403", "POST /api/empresas/$a/pessoas 403", 'GET /api/usuarios 403') {
         param($ip) $x = Pedir GET "/api/pessoas/$pessoaA/documento" -Token $consulta.Token -Ip $ip
         $y = Pedir POST "/api/empresas/$a/pessoas" @{ tipo = 'CLIENTE'; natureza = 'F'; documento = (NovoCpf); nome = 'Sem permissao' } -Token $consulta.Token -Ip $ip
         "$($x.Status), $($y.Status), $((Pedir GET '/api/usuarios' -Token $consulta.Token -Ip $ip).Status)"
     }
-    Cenario C21 PAPEIS 'Administrador revela o documento, e a consulta fica registrada' '200, documento completo' @("/api/pessoas/$pessoaA/documento 200") {
+    Cenario C21 PAPEIS 'Administrador revela o documento, e a consulta fica registrada' '200, documento completo' @("GET /api/pessoas/$pessoaA/documento 200") {
         param($ip) $r = Pedir GET "/api/pessoas/$pessoaA/documento" -Token $admA.Token -Ip $ip
         "$($r.Status), $(if ($r.Json.documento -eq $cpfA) { 'documento completo' } else { 'documento errado' })"
     }
-    Cenario C22 PAPEIS 'Consulta tenta se promover a administrador' '403' @("/api/usuarios/$($consulta.Id)/perfil 403") {
+    Cenario C22 PAPEIS 'Consulta tenta se promover a administrador' '403' @("PUT /api/usuarios/$($consulta.Id)/perfil 403") -Proibido "^PERFIL_TROCADO .* por USUARIO:$($consulta.Id)`$" {
         param($ip) (Pedir PUT "/api/usuarios/$($consulta.Id)/perfil" @{ perfilId = $perfis['A/ADMINISTRADOR'] } -Token $consulta.Token -Ip $ip).Status
     }
-    Cenario C23 PAPEIS 'A empresa não fica sem administrador: o único tenta se rebaixar' '422' @("/api/usuarios/$($admA.Id)/perfil 422") {
+    Cenario C23 PAPEIS 'A empresa não fica sem administrador: o único tenta se rebaixar' '422' @("PUT /api/usuarios/$($admA.Id)/perfil 422") -Proibido "^PERFIL_TROCADO .* de USUARIO:$($admA.Id) " {
         param($ip) (Pedir PUT "/api/usuarios/$($admA.Id)/perfil" @{ perfilId = $perfis['A/CONSULTA'] } -Token $admA.Token -Ip $ip).Status
     }
-    Cenario C24 PAPEIS 'Troca de cargo vale na hora, na mesma sessão (consulta vira operador e cadastra)' '204, depois 201' @("/api/usuarios/$($consulta.Id)/perfil 204", "/api/empresas/$a/pessoas 201", 'PERFIL_TROCADO') {
+    Cenario C24 PAPEIS 'Troca de cargo vale na hora, na mesma sessão (consulta vira operador e cadastra)' '204, depois 201' @("PUT /api/usuarios/$($consulta.Id)/perfil 204", "POST /api/empresas/$a/pessoas 201") -NoBanco "PERFIL_TROCADO CONSULTA > OPERADOR de USUARIO:$($consulta.Id) por USUARIO:$($admA.Id)" {
         param($ip) $x = Pedir PUT "/api/usuarios/$($consulta.Id)/perfil" @{ perfilId = $perfis['A/OPERADOR'] } -Token $admA.Token -Ip $ip
         $y = Pedir POST "/api/empresas/$a/pessoas" @{ tipo = 'CLIENTE'; natureza = 'F'; documento = (NovoCpf); nome = 'Depois da promocao' } -Token $consulta.Token -Ip $ip
         "$($x.Status), depois $($y.Status)"
     }
-    Cenario C25 PAPEIS 'Promovido a administrador sem 2FA: a sessão de senha para de servir até ativá-lo' '204, depois 403' @("/api/usuarios/$($consulta.Id)/perfil 204", '/api/empresas 403') {
+    Cenario C25 PAPEIS 'Promovido a administrador sem 2FA: a sessão de senha para de servir até ativá-lo' '204, depois 403' @("PUT /api/usuarios/$($consulta.Id)/perfil 204", 'GET /api/empresas 403') -NoBanco "PERFIL_TROCADO OPERADOR > ADMINISTRADOR de USUARIO:$($consulta.Id) por USUARIO:$($admA.Id)" {
         param($ip) $x = Pedir PUT "/api/usuarios/$($consulta.Id)/perfil" @{ perfilId = $perfis['A/ADMINISTRADOR'] } -Token $admA.Token -Ip $ip
         "$($x.Status), depois $((Pedir GET '/api/empresas' -Token $consulta.Token -Ip $ip).Status)"
     }
-    Cenario C26 BLOQUEIO 'Acesso retirado: a sessão aberta da pessoa cai na hora' '204, depois 401' @("/api/usuarios/$($consulta.Id)/desativar 204", '/api/empresas 401', 'VINCULO_DESATIVADO') {
+
+    Write-Host '== o que cada cargo ve'
+    Cenario C29 PAPEIS 'Cargo criado pela empresa (Atendente), só com o nome dos clientes: o documento não vem' '200, só o nome; documento oculto' @("GET /api/pessoas/$pessoaA 200") {
+        param($ip) $r = Pedir GET "/api/pessoas/$pessoaA" -Token $atendente.Token -Ip $ip
+        "$($r.Status), $(if ($r.Json.nome -eq 'Cliente da A') { 'só o nome' } else { 'sem o nome' }); documento $(Get-Documento $r $cpfA)"
+    }
+    Cenario C30 PAPEIS 'Atendente tenta chegar ao dado escondido por outro caminho: revelar o documento, abrir contatos e endereços, ordenar a lista pelo documento' '403, 403, 403, 400' @("GET /api/pessoas/$pessoaA/documento 403", "GET /api/pessoas/$pessoaA/contatos 403", "GET /api/pessoas/$pessoaA/enderecos 403", "GET /api/empresas/$a/pessoas 400") {
+        param($ip) ("/api/pessoas/$pessoaA/documento", "/api/pessoas/$pessoaA/contatos", "/api/pessoas/$pessoaA/enderecos", "/api/empresas/$a/pessoas?sort=documento" | ForEach-Object { (Pedir GET $_ -Token $atendente.Token -Ip $ip).Status }) -join ', '
+    }
+    Cenario C31 PAPEIS 'Pessoa de um tipo que o cargo não alcança (fornecedor): não abre nem aparece na lista' '404; lista só com clientes' @("GET /api/pessoas/$fornecedorA 404", "GET /api/empresas/$a/pessoas 200") {
+        param($ip) $x = Pedir GET "/api/pessoas/$fornecedorA" -Token $atendente.Token -Ip $ip
+        $tipos = @((Pedir GET "/api/empresas/$a/pessoas" -Token $atendente.Token -Ip $ip).Json.itens | ForEach-Object { $_.tipo } | Sort-Object -Unique)
+        "$($x.Status); lista $(if ("$tipos" -eq 'CLIENTE') { 'só com clientes' } else { "com: $tipos" })"
+    }
+    Cenario C32 PAPEIS 'Administrador libera o documento ao cargo Atendente: aparece na hora, na mesma sessão, e mascarado' 'antes oculto; 204; depois mascarado' @("PUT /api/perfis/$cargoAtendente/permissoes 204", "GET /api/pessoas/$pessoaA 200") -NoBanco "PERMISSAO_ADICIONADA ATENDENTE: PESSOA_DOCUMENTO_LER por USUARIO:$($admA.Id)" {
+        param($ip) $antes = Get-Documento (Pedir GET "/api/pessoas/$pessoaA" -Token $atendente.Token -Ip $ip) $cpfA
+        $x = Pedir PUT "/api/perfis/$cargoAtendente/permissoes" @{ permissoes = $soClientes + 'PESSOA_DOCUMENTO_LER' } -Token $admA.Token -Ip $ip
+        "antes $antes; $($x.Status); depois $(Get-Documento (Pedir GET "/api/pessoas/$pessoaA" -Token $atendente.Token -Ip $ip) $cpfA)"
+    }
+    Cenario C33 ISOLAMENTO 'O cargo Atendente existe nas duas empresas: a liberação dada na A não vale na B, e o administrador da B não mexe no cargo da A' 'A: mascarado; B: oculto; mexer no da A: 404' @("GET /api/pessoas/$pessoaA 200", "GET /api/pessoas/$pessoaB 200", "PUT /api/perfis/$cargoAtendente/permissoes 404") -Proibido "^PERMISSAO_.* por USUARIO:$($admB.Id)`$(?<!PERMISSAO_ADICIONADA ATENDENTE: (PESSOA_LER|TIPO_CLIENTE) por USUARIO:$($admB.Id))" {
+        param($ip) $x = Pedir GET "/api/pessoas/$pessoaA" -Token $atendente.Token -Ip $ip
+        $y = Pedir GET "/api/pessoas/$pessoaB" -Token $atendenteB.Token -Ip $ip
+        $z = Pedir PUT "/api/perfis/$cargoAtendente/permissoes" @{ permissoes = @() } -Token $admB.Token -Ip $ip
+        "A: $(Get-Documento $x $cpfA); B: $(Get-Documento $y $cpfB); mexer no da A: $($z.Status)"
+    }
+
+    Write-Host '== quem cuida dos usuarios e dos cargos'
+    $peloSocio = "por USUARIO:$($socio.Id)"
+    Cenario C34 PAPEIS 'Administrador libera ao cargo Sócio cuidar dos cargos: a sessão aberta do sócio para de servir até ele ativar o 2FA' '204; 403 sem o 2FA; 200 com ele' @("PUT /api/perfis/$cargoSocio/permissoes 204", 'GET /api/empresas 403', 'POST /api/auth/2fa/ativar 204', 'GET /api/perfis 200') -NoBanco "PERMISSAO_ADICIONADA SOCIO: PERFIL_GERENCIAR por USUARIO:$($admA.Id)", "TOTP_ATIVADO de USUARIO:$($socio.Id)" {
+        param($ip) $x = Pedir PUT "/api/perfis/$cargoSocio/permissoes" @{ permissoes = $doSocio + 'PERFIL_GERENCIAR' } -Token $admA.Token -Ip $ip
+        $y = Pedir GET '/api/empresas' -Token $socio.Token -Ip $ip
+        $socio.Totp = (Pedir POST '/api/auth/2fa/iniciar' -Token $socio.Token -Ip $ip).Json.segredo -replace '\s', ''
+        $r = Pedir POST '/api/auth/2fa/ativar' @{ codigo = (Get-Codigo $socio.Totp) } -Token $socio.Token -Ip $ip
+        if ($r.Json.token) { $socio.Token = $r.Json.token }
+        "$($x.Status); $($y.Status) sem o 2FA; $((Pedir GET '/api/perfis' -Token $socio.Token -Ip $ip).Status) com ele"
+    }
+    Cenario C35 PAPEIS 'Sócio cria um cargo que não pode mais do que o dele (Recepção) e o dá ao atendente' '201, 204' @('POST /api/perfis 201', "PUT /api/usuarios/$($atendente.Id)/perfil 204") -NoBanco "PERFIL_CRIADO RECEPCAO $peloSocio", "PERFIL_TROCADO ATENDENTE > RECEPCAO de USUARIO:$($atendente.Id) $peloSocio" {
+        param($ip) $x = Pedir POST '/api/perfis' @{ nome = 'RECEPCAO'; permissoes = $soClientes } -Token $socio.Token -Ip $ip
+        $script:cargoRecepcao = $x.Json.id
+        "$($x.Status), $((Pedir PUT "/api/usuarios/$($atendente.Id)/perfil" @{ perfilId = $cargoRecepcao } -Token $socio.Token -Ip $ip).Status)"
+    }
+    Cenario C36 PAPEIS 'Sócio tenta virar administrador, promover o atendente a administrador e rebaixar o administrador' '403, 403, 403' @("PUT /api/usuarios/$($socio.Id)/perfil 403", "PUT /api/usuarios/$($atendente.Id)/perfil 403", "PUT /api/usuarios/$($admA.Id)/perfil 403") -Proibido "^PERFIL_TROCADO .*(ADMINISTRADOR|SOCIO).* $peloSocio`$" {
+        param($ip) $x = Pedir PUT "/api/usuarios/$($socio.Id)/perfil" @{ perfilId = $perfis['A/ADMINISTRADOR'] } -Token $socio.Token -Ip $ip
+        $y = Pedir PUT "/api/usuarios/$($atendente.Id)/perfil" @{ perfilId = $perfis['A/ADMINISTRADOR'] } -Token $socio.Token -Ip $ip
+        "$($x.Status), $($y.Status), $((Pedir PUT "/api/usuarios/$($admA.Id)/perfil" @{ perfilId = $cargoRecepcao } -Token $socio.Token -Ip $ip).Status)"
+    }
+    Cenario C37 PAPEIS 'Só o administrador dá ou tira a liberação: o sócio tenta dá-la a um cargo novo, dá-la à Recepção e mudar a do próprio cargo' '403, 403, 403' @('POST /api/perfis 403', "PUT /api/perfis/$cargoRecepcao/permissoes 403", "PUT /api/perfis/$cargoSocio/permissoes 403") -Proibido "^(PERMISSAO_.*(PERFIL|USUARIO)_GERENCIAR|PERFIL_CRIADO CHEFE|PERMISSAO_.* SOCIO:).* $peloSocio`$" {
+        param($ip) $x = Pedir POST '/api/perfis' @{ nome = 'CHEFE'; permissoes = @('PERFIL_GERENCIAR') } -Token $socio.Token -Ip $ip
+        $y = Pedir PUT "/api/perfis/$cargoRecepcao/permissoes" @{ permissoes = $soClientes + 'USUARIO_GERENCIAR' } -Token $socio.Token -Ip $ip
+        "$($x.Status), $($y.Status), $((Pedir PUT "/api/perfis/$cargoSocio/permissoes" @{ permissoes = $doSocio + 'PERFIL_GERENCIAR' + 'USUARIO_GERENCIAR' } -Token $socio.Token -Ip $ip).Status)"
+    }
+    Cenario C38 PAPEIS 'Sócio tenta dar o que ele mesmo não tem: ver o documento inteiro' '403' @("PUT /api/perfis/$cargoRecepcao/permissoes 403") -Proibido "^PERMISSAO_.*DOCUMENTO_REVELAR $peloSocio`$" {
+        param($ip) (Pedir PUT "/api/perfis/$cargoRecepcao/permissoes" @{ permissoes = $soClientes + 'PESSOA_DOCUMENTO_LER' + 'DOCUMENTO_REVELAR' } -Token $socio.Token -Ip $ip).Status
+    }
+    Cenario C39 PAPEIS 'As liberações são separadas: quem só cuida dos cargos não tira o acesso de ninguém nem convida' '403, 403' @("POST /api/usuarios/$($atendente.Id)/desativar 403", 'POST /api/usuarios/convites-de-vinculo 403') -Proibido "^VINCULO_.* $peloSocio`$(?<!^VINCULO_DESATIVADO RECEPCAO de USUARIO:$($atendente.Id) $peloSocio)" {
+        param($ip) $x = Pedir POST "/api/usuarios/$($atendente.Id)/desativar" -Token $socio.Token -Ip $ip
+        "$($x.Status), $((Pedir POST '/api/usuarios/convites-de-vinculo' @{ email = $atendenteB.Email; perfilId = $cargoRecepcao } -Token $socio.Token -Ip $ip).Status)"
+    }
+    Cenario C40 PAPEIS 'Administrador troca a liberação do sócio para a dos usuários: na mesma sessão, ele tira o acesso do atendente e já não cria cargo' '204; 204, 403' @("PUT /api/perfis/$cargoSocio/permissoes 204", "POST /api/usuarios/$($atendente.Id)/desativar 204", 'POST /api/perfis 403') -NoBanco "PERMISSAO_ADICIONADA SOCIO: USUARIO_GERENCIAR por USUARIO:$($admA.Id)", "PERMISSAO_REMOVIDA SOCIO: PERFIL_GERENCIAR por USUARIO:$($admA.Id)", "VINCULO_DESATIVADO RECEPCAO de USUARIO:$($atendente.Id) $peloSocio" -Proibido "^PERFIL_CRIADO CAIXA " {
+        param($ip) $x = Pedir PUT "/api/perfis/$cargoSocio/permissoes" @{ permissoes = $doSocio + 'USUARIO_GERENCIAR' } -Token $admA.Token -Ip $ip
+        $y = Pedir POST "/api/usuarios/$($atendente.Id)/desativar" -Token $socio.Token -Ip $ip
+        "$($x.Status); $($y.Status), $((Pedir POST '/api/perfis' @{ nome = 'CAIXA'; permissoes = $soClientes } -Token $socio.Token -Ip $ip).Status)"
+    }
+    Cenario C41 PAPEIS 'Administrador tira a liberação: vale na hora, com o sócio logado' '204, depois 403' @("PUT /api/perfis/$cargoSocio/permissoes 204", 'GET /api/usuarios 403') -NoBanco "PERMISSAO_REMOVIDA SOCIO: USUARIO_GERENCIAR por USUARIO:$($admA.Id)" {
+        param($ip) $x = Pedir PUT "/api/perfis/$cargoSocio/permissoes" @{ permissoes = $doSocio } -Token $admA.Token -Ip $ip
+        "$($x.Status), depois $((Pedir GET '/api/usuarios' -Token $socio.Token -Ip $ip).Status)"
+    }
+
+    Write-Host '== sessoes que deixam de valer'
+    Cenario C26 BLOQUEIO 'Acesso retirado: a sessão aberta da pessoa cai na hora' '204, depois 401' @("POST /api/usuarios/$($consulta.Id)/desativar 204", 'GET /api/empresas 401') -NoBanco "VINCULO_DESATIVADO ADMINISTRADOR de USUARIO:$($consulta.Id) por USUARIO:$($admA.Id)" {
         param($ip) $x = Pedir POST "/api/usuarios/$($consulta.Id)/desativar" -Token $admA.Token -Ip $ip
         "$($x.Status), depois $((Pedir GET '/api/empresas' -Token $consulta.Token -Ip $ip).Status)"
     }
-    Cenario C27 BLOQUEIO 'Depois de sair, o token antigo não serve' '204, depois 401' @('LOGOUT', '/api/empresas 401') {
+    Cenario C27 BLOQUEIO 'Depois de sair, o token antigo não serve' '204, depois 401' @('LOGOUT', 'GET /api/empresas 401') {
         param($ip) $x = Pedir POST '/api/auth/logout' -Token $admB.Token -Ip $ip
         "$($x.Status), depois $((Pedir GET '/api/empresas' -Token $admB.Token -Ip $ip).Status)"
     }
@@ -418,7 +556,10 @@ try {
 SELECT IP_ORIGEM || '|' || $h || '|LOG_SEGURANCA|' || USUARIO_ID || '|' || EVENTO FROM $log.LOG_SEGURANCA WHERE DATA_HORA >= $desde AND IP_ORIGEM IS NOT NULL ORDER BY ORDEM;
 SELECT IP_ORIGEM || '|' || $h || '|TENTATIVA_LOGIN|' || USUARIO_ID || '|' || METODO || ' ' || CASE WHEN SUCESSO THEN 'aceita' ELSE 'recusada: ' || MOTIVO END FROM $log.TENTATIVA_LOGIN WHERE DATA_HORA >= $desde ORDER BY ID;
 SELECT IP_ORIGEM || '|' || $h || '|LOG_ACESSO|' || REPLACE(USUARIO, 'USUARIO:') || '|' || METODO || ' ' || CAMINHO || ' ' || STATUS FROM $log.LOG_ACESSO WHERE DATA_HORA >= $desde ORDER BY ID;
-SELECT 'gatilho|' || $h || '|LOG_PERMISSAO|' || USUARIO_ID || '|' || EVENTO || ' ' || PERFIL_ANTERIOR || ' > ' || PERFIL_NOVO || ' por ' || FEITO_POR FROM $log.LOG_PERMISSAO WHERE DATA_HORA >= $desde AND EMPRESA_ID IN ($emp) AND USUARIO_ID IS NOT NULL ORDER BY ORDEM;
+SELECT 'gatilho|' || $h || '|LOG_SEGURANCA|' || USUARIO_ID || '|' || EVENTO || ' de USUARIO:' || USUARIO_ID FROM $log.LOG_SEGURANCA WHERE DATA_HORA >= $desde AND EVENTO = 'TOTP_ATIVADO' ORDER BY ORDEM;
+SELECT 'gatilho|' || $h || '|LOG_PERMISSAO|' || USUARIO_ID || '|' || EVENTO || ' ' || PERFIL_ANTERIOR || CASE WHEN PERFIL_ANTERIOR IS NOT NULL AND PERFIL_NOVO IS NOT NULL THEN ' > ' END || PERFIL_NOVO
+    || CASE WHEN PERMISSAO IS NOT NULL THEN ': ' || PERMISSAO END || CASE WHEN USUARIO_ID IS NOT NULL THEN ' de USUARIO:' || USUARIO_ID END || ' por ' || FEITO_POR
+  FROM $log.LOG_PERMISSAO WHERE DATA_HORA >= $desde AND EMPRESA_ID IN ($emp) ORDER BY ORDEM;
 SELECT 'quebras|' || (SELECT COUNT(*) FROM $log.V_LOG_ALTERACAO_QUEBRAS) || '|' || (SELECT COUNT(*) FROM $log.V_LOG_SEGURANCA_QUEBRAS) || '|' || (SELECT COUNT(*) FROM $log.V_LOG_PERMISSAO_QUEBRAS) || '|' FROM dual;
 "@
     $trilha = foreach ($l in $linhas) {
@@ -432,16 +573,18 @@ SELECT 'quebras|' || (SELECT COUNT(*) FROM $log.V_LOG_ALTERACAO_QUEBRAS) || '|' 
         if ($c.Id -eq 'C11') {
             # Sem o segredo, a API nao acredita no IP informado: a linha tem de estar com OUTRO IP, o da conexao.
             if ($minhas.Count) { $c.RespostaCerta = $false; $c.Obtido += ' (a trilha aceitou o IP forjado)' }
-            $minhas = @($trilha | Where-Object { $_.Registro -like "* /api/empresas/$a/filiais 403" })
+            $minhas = @($trilha | Where-Object { $_.Tabela -ceq 'LOG_ACESSO' -and $_.Registro -ceq "GET /api/empresas/$a/filiais 403" })
         }
-        if ($c.Trilha -match '^(PERFIL_TROCADO|VINCULO_DESATIVADO)$') {
-            # O gatilho do banco nao sabe o IP: e a mudanca do usuario deste cenario.
-            $evento = $c.Trilha | Where-Object { $_ -match '^(PERFIL_TROCADO|VINCULO_DESATIVADO)$' }
-            $minhas += @($doGatilho | Where-Object { $_.Usuario -eq "$($consulta.Id)" -and $_.Registro -like "$evento *" } | Select-Object -First 1)
+        $faltou = @($c.Trilha | Where-Object { $t = $_; -not ($minhas | Where-Object { Test-Prova $t $_ }) })
+        foreach ($linha in $c.NoBanco) {
+            $achadas = @($doGatilho | Where-Object { $_.Registro -ceq $linha })
+            if ($achadas.Count -eq 1) { $minhas += $achadas } else { $faltou += "$linha ($($achadas.Count) vezes)" }
         }
-        $faltou = @($c.Trilha | Where-Object { $t = $_; -not ($minhas | Where-Object { $_.Registro -match ([regex]::Escape($t) + '($|\W)') }) })
-        $c.Evidencia = if ($faltou.Count) { 'FALTOU: ' + ($faltou -join '; ') } else { ($c.Trilha -join '; ') }
-        $c.Aprovado = $c.RespostaCerta -and -not $faltou.Count
+        $indevidas = @(if ($c.Proibido) { $doGatilho | Where-Object { $_.Registro -cmatch $c.Proibido } })
+        $c.Evidencia = (@($c.Trilha) + @($c.NoBanco) | Where-Object { $_ }) -join '; '
+        if ($faltou.Count) { $c.Evidencia = 'FALTOU: ' + ($faltou -join '; ') }
+        if ($indevidas.Count) { $c.Evidencia = 'NAO PODIA ESTAR: ' + (($indevidas | ForEach-Object { $_.Registro }) -join '; ') }
+        $c.Aprovado = $c.RespostaCerta -and -not $faltou.Count -and -not $indevidas.Count
         foreach ($m in $minhas) { $evidencias.Add([pscustomobject]@{ Cenario = $c.Id; IpDeOrigem = $m.Ip; HoraUtc = $m.HoraUtc; Tabela = $m.Tabela; UsuarioId = $m.Usuario; Registro = $m.Registro }) }
     }
     $q = ($linhas | Where-Object { $_ -like 'quebras|*' }).Split('|')
@@ -449,6 +592,10 @@ SELECT 'quebras|' || (SELECT COUNT(*) FROM $log.V_LOG_ALTERACAO_QUEBRAS) || '|' 
     $cenarios.Add([pscustomobject]@{ Id = 'C28'; Criterio = 'TRILHA'; Descricao = 'A corrente de hash dos três logs (alterações, segurança e permissões) está íntegra depois de tudo'
             Esperado = '0, 0, 0 quebras'; Obtido = $integra; Ip = '-'; Trilha = @(); Evidencia = 'V_LOG_ALTERACAO_QUEBRAS; V_LOG_SEGURANCA_QUEBRAS; V_LOG_PERMISSAO_QUEBRAS'
             RespostaCerta = $true; Aprovado = ($integra -eq '0, 0, 0 quebras') })
+} catch {
+    # Parou no meio: tambem fica no historico, senao uma rodada ruim sumiria sem ninguem saber.
+    if ($cenarios.Count) { Add-Historico "**interrompida** depois do $($cenarios[$cenarios.Count - 1].Id)" -SemRelatorio }
+    throw
 } finally {
     Remove-Item Env:\VAULT_TOKEN, Env:\KW_C -ErrorAction SilentlyContinue
     if ($plataforma) {
@@ -465,24 +612,30 @@ $nomes = [ordered]@{ CONCESSAO = 'Concessão de acesso autorizado'; BLOQUEIO = '
     PAPEIS = 'Papéis e permissões'; TRILHA = 'Integridade da trilha' }
 $md = New-Object System.Collections.Generic.List[string]
 $md.Add('# Resultado da avaliação por cenários'); $md.Add('')
-$md.Add("Gerado por ``scripts/avaliar-cenarios.ps1`` em $((Get-Date).ToString('dd/MM/yyyy HH:mm')), no ambiente $ambiente, rodada ``$marca``. **$aprovados de $($cenarios.Count) cenários aprovados.**")
-$md.Add(''); $md.Add('Um cenário só é aprovado quando a resposta foi a esperada **e** o registro esperado está na trilha de auditoria. O método, os critérios e os limites estão em [`avaliacao.md`](../avaliacao.md); as linhas da trilha, em [`trilha.csv`](trilha.csv).')
+$md.Add("Gerado por ``scripts/avaliar-cenarios.ps1`` em $($quando.ToString('dd/MM/yyyy HH:mm')), no ambiente $ambiente, rodada ``$marca`` ($tipo; $versao). **$aprovados de $($cenarios.Count) cenários aprovados.**")
+$md.Add(''); $md.Add('Um cenário só é aprovado quando a resposta foi a esperada **e** o registro esperado está na trilha de auditoria. O método, os critérios e os limites estão em [`avaliacao.md`](../avaliacao.md); as linhas da trilha, em [`trilha.csv`](trilha.csv); as outras rodadas, no [histórico](rodadas/README.md).')
 $md.Add(''); $md.Add('| Critério | Cenários | Aprovados |'); $md.Add('|---|---|---|')
 foreach ($k in $nomes.Keys) { $g = @($cenarios | Where-Object { $_.Criterio -eq $k }); $md.Add("| $($nomes[$k]) | $($g.Count) | $(@($g | Where-Object { $_.Aprovado }).Count) |") }
 foreach ($k in $nomes.Keys) {
     $md.Add(''); $md.Add("## $($nomes[$k])"); $md.Add('')
     $md.Add('| Cenário | Situação simulada | Esperado | Obtido | Registro na trilha | Resultado |'); $md.Add('|---|---|---|---|---|---|')
     foreach ($c in ($cenarios | Where-Object { $_.Criterio -eq $k })) {
-        $md.Add("| $($c.Id) | $($c.Descricao) | $($c.Esperado) | $($c.Obtido) | ``$($c.Evidencia)`` | $(if ($c.Aprovado) { 'Aprovado' } else { '**Reprovado**' }) |")
+        $md.Add("| $($c.Id) | $($c.Descricao) | $($c.Esperado) | $($c.Obtido) | ``$($c.Evidencia)``$(if ($c.Proibido) { '; a tentativa não deixou mudança no `LOG_PERMISSAO`' }) | $(if ($c.Aprovado) { 'Aprovado' } else { '**Reprovado**' }) |")
     }
 }
-[void](New-Item -ItemType Directory -Force -Path $Saida)
-$utf8 = [Text.UTF8Encoding]::new($false)
-[IO.File]::WriteAllText((Join-Path $Saida 'resultado.md'), (($md -join "`n") + "`n"), $utf8)
-[IO.File]::WriteAllText((Join-Path $Saida 'trilha.csv'), ((($evidencias | ConvertTo-Csv -NoTypeInformation) -join "`n") + "`n"), $utf8)
+$texto = ($md -join "`n") + "`n"
+$csv = (($evidencias | ConvertTo-Csv -NoTypeInformation) -join "`n") + "`n"
+# Primeiro a pasta da rodada, que e so dela; depois a copia da ultima, no endereco de sempre.
+$pasta = Join-Path $rodadas $rodada
+[void](New-Item -ItemType Directory -Path $pasta)
+[IO.File]::WriteAllText((Join-Path $pasta 'resultado.md'), $texto.Replace('](../avaliacao.md)', '](../../../avaliacao.md)').Replace('](rodadas/README.md)', '](../README.md)'), $utf8)
+[IO.File]::WriteAllText((Join-Path $pasta 'trilha.csv'), $csv, $utf8)
+Add-Historico "$(if ($aprovados -eq $cenarios.Count) { "$aprovados de $($cenarios.Count)" } else { "**$aprovados de $($cenarios.Count)**; reprovados: $((@($cenarios | Where-Object { -not $_.Aprovado }).Id) -join ', ')" })"
+[IO.File]::WriteAllText((Join-Path $Saida 'resultado.md'), $texto, $utf8)
+[IO.File]::WriteAllText((Join-Path $Saida 'trilha.csv'), $csv, $utf8)
 
 Write-Host ''
-Write-Host "RESULTADO: $aprovados de $($cenarios.Count) cenarios aprovados; $($evidencias.Count) linhas de trilha. Relatorio em $Saida"
+Write-Host "RESULTADO: $aprovados de $($cenarios.Count) cenarios aprovados; $($evidencias.Count) linhas de trilha. Relatorio em $pasta"
 $reprovados = @($cenarios | Where-Object { -not $_.Aprovado })
 foreach ($c in $reprovados) { Write-Host "  REPROVADO $($c.Id): esperado '$($c.Esperado)', obtido '$($c.Obtido)'; trilha: $($c.Evidencia)" }
 if ($reprovados.Count) { exit 1 }

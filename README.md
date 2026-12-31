@@ -78,7 +78,7 @@ schemas protegidos e o Vault montados pelo `regras-banco-usp`. O que liga cada p
 - **Confiança que depende da rede:** o computador marcado como de confiança só dispensa o código na mesma
   rede em que foi marcado; de outro lugar, a API pede o código. E cada um vê a **atividade da própria
   conta** (entradas, recusas, trocas, com IP e hora).
-- **Avaliação por cenários** (desde 29/12/2026): 28 situações de acesso legítimo e indevido, com o
+- **Avaliação por cenários** (desde 29/12/2026): 41 situações de acesso legítimo e indevido, com o
   resultado e a trilha de auditoria como evidência, em [`docs/avaliacao.md`](docs/avaliacao.md).
 - **Login por passkey** (desde 20/11/2026): a conta nasce de um convite de uso único, a pessoa
   cadastra a passkey do aparelho (digital, rosto ou PIN) ou cria uma senha, e recebe 10 códigos de
@@ -148,7 +148,8 @@ Documentação:
   contexto, contêineres, login por risco, vida da sessão, trilha de auditoria, ameaças e controles.
 - [`docs/avaliacao.md`](docs/avaliacao.md): como a arquitetura é avaliada, o que do projeto de pesquisa
   está em cada lugar do código, as decisões que mudaram o projeto e os limites. O último resultado está em
-  [`docs/avaliacao/resultado.md`](docs/avaliacao/resultado.md).
+  [`docs/avaliacao/resultado.md`](docs/avaliacao/resultado.md), e todas as rodadas, no
+  [histórico](docs/avaliacao/rodadas/README.md).
 - [`docs/modelo-de-dados.md`](docs/modelo-de-dados.md): as tabelas, os schemas e o porquê de cada
   decisão.
 - [`docs/diagrama-tabelas.html`](docs/diagrama-tabelas.html): o diagrama, campo a campo (abrir no

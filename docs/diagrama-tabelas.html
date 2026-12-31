@@ -953,10 +953,10 @@
           "campos": [
             { "n": "ID", "t": "NUMBER", "pk": true, "ident": true, "uq": "UK_PERFIL_ID_EMPRESA", "uqCom": ["ID", "EMPRESA_ID"], "nota": "O par (ID, EMPRESA_ID) é único só para a chave composta do vínculo poder exigir perfil da mesma empresa." },
             { "n": "EMPRESA_ID", "t": "NUMBER", "fk": { "t": "EMPRESA_REF", "c": "ID", "esquema": "padrão" }, "uq": "UK_PERFIL", "uqCom": ["EMPRESA_ID", "NOME"], "nota": "Cada empresa tem os seus perfis: editar um perfil numa empresa não muda nada nas outras." },
-            { "n": "NOME", "t": "VARCHAR2(50 CHAR)", "uq": "UK_PERFIL", "uqCom": ["EMPRESA_ID", "NOME"], "nota": "Toda empresa nasce com ADMINISTRADOR, OPERADOR e CONSULTA; o administrador da empresa pode criar outros." },
+            { "n": "NOME", "t": "VARCHAR2(50 CHAR)", "uq": "UK_PERFIL", "uqCom": ["EMPRESA_ID", "NOME"], "nota": "Toda empresa nasce com ADMINISTRADOR, OPERADOR e CONSULTA; o administrador da empresa pode criar outros e renomear todos, menos o ADMINISTRADOR. O nome antigo fica no LOG_PERMISSAO." },
             { "n": "DESCRICAO", "t": "VARCHAR2(200 CHAR)", "nulo": true },
             { "n": "FIXO", "t": "BOOLEAN", "pad": "FALSE", "nota": "TRUE só no ADMINISTRADOR (um por empresa): tem todas as permissões sem precisar de linhas, e o gatilho recusa renomeá-lo, desativá-lo ou dar e tirar permissão dele." },
-            { "n": "ATIVO", "t": "BOOLEAN", "pad": "TRUE", "nota": "Perfil com usuários ativos não é desativado (troque o cargo deles antes)." },
+            { "n": "ATIVO", "t": "BOOLEAN", "pad": "TRUE", "nota": "Perfil com usuários ativos não é desativado (troque o cargo deles antes); desativado, ninguém o recebe. Os gatilhos travam a linha: vale até com as duas coisas ao mesmo tempo." },
             { "n": "ATUALIZADO_POR", "t": "VARCHAR2(128)", "nota": "\"USUARIO:<id>\" ou \"SCRIPT:<nome>\" (a API é obrigada a informar); direto no banco, a conta de quem mudou." },
             { "n": "CRIADO_EM", "t": "TIMESTAMP(6)", "pad": "SYS_EXTRACT_UTC(SYSTIMESTAMP)" },
             { "n": "ATUALIZADO_EM", "t": "TIMESTAMP(6)", "pad": "SYS_EXTRACT_UTC(SYSTIMESTAMP)" }
@@ -1050,7 +1050,7 @@
           "campos": [
             { "n": "ID", "t": "NUMBER", "pk": true, "ident": true },
             { "n": "ORDEM", "t": "NUMBER", "uq": true, "nota": "Numeração sem buraco, dada pelo gatilho, como nos outros logs." },
-            { "n": "EVENTO", "t": "VARCHAR2(30)", "nota": "VINCULO_CRIADO, PERFIL_TROCADO, VINCULO_DESATIVADO, VINCULO_REATIVADO, PERMISSAO_ADICIONADA, PERMISSAO_REMOVIDA, PERFIL_CRIADO, e os do convite de vínculo: VINCULO_CONVIDADO, CONVITE_ACEITO, CONVITE_RECUSADO ou CONVITE_CANCELADO (gravados pelo gatilho do CONVITE_VINCULO)." },
+            { "n": "EVENTO", "t": "VARCHAR2(30)", "nota": "VINCULO_CRIADO, PERFIL_TROCADO, VINCULO_DESATIVADO, VINCULO_REATIVADO, PERMISSAO_ADICIONADA, PERMISSAO_REMOVIDA, PERFIL_CRIADO, PERFIL_RENOMEADO, PERFIL_DESCRICAO_ALTERADA, PERFIL_DESATIVADO, PERFIL_REATIVADO, e os do convite de vínculo: VINCULO_CONVIDADO, CONVITE_ACEITO, CONVITE_RECUSADO ou CONVITE_CANCELADO (gravados pelo gatilho do CONVITE_VINCULO)." },
             { "n": "EMPRESA_ID", "t": "NUMBER" },
             { "n": "USUARIO_ID", "t": "NUMBER", "nulo": true, "nota": "De quem é o cargo que mudou (vazio quando o que mudou foi um perfil)." },
             { "n": "PERFIL_ANTERIOR", "t": "VARCHAR2(50 CHAR)", "nulo": true, "nota": "\"De\": o perfil antes." },
@@ -1064,7 +1064,7 @@
           "restricoes": [
             { "tipo": "PK", "nome": "PK_LOG_PERMISSAO", "regra": "ID" },
             { "tipo": "UNIQUE", "nome": "UK_LOG_PERMISSAO_ORDEM", "regra": "ORDEM" },
-            { "tipo": "CHECK", "nome": "CK_LOG_PERMISSAO_EVENTO", "regra": "EVENTO IN ('VINCULO_CRIADO', 'PERFIL_TROCADO', 'VINCULO_DESATIVADO', 'VINCULO_REATIVADO', 'PERMISSAO_ADICIONADA', 'PERMISSAO_REMOVIDA', 'PERFIL_CRIADO', 'VINCULO_CONVIDADO', 'CONVITE_ACEITO', 'CONVITE_RECUSADO', 'CONVITE_CANCELADO')" },
+            { "tipo": "CHECK", "nome": "CK_LOG_PERMISSAO_EVENTO", "regra": "EVENTO IN ('VINCULO_CRIADO', 'PERFIL_TROCADO', 'VINCULO_DESATIVADO', 'VINCULO_REATIVADO', 'PERMISSAO_ADICIONADA', 'PERMISSAO_REMOVIDA', 'PERFIL_CRIADO', 'PERFIL_RENOMEADO', 'PERFIL_DESCRICAO_ALTERADA', 'PERFIL_DESATIVADO', 'PERFIL_REATIVADO', 'VINCULO_CONVIDADO', 'CONVITE_ACEITO', 'CONVITE_RECUSADO', 'CONVITE_CANCELADO')" },
             { "tipo": "INDEX", "nome": "IX_LOG_PERMISSAO_EMPRESA", "regra": "(EMPRESA_ID, DATA_HORA)" }
           ]
         },

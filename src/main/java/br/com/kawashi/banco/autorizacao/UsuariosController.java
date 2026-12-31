@@ -49,6 +49,12 @@ public class UsuariosController {
             List<String> permissoes) {
     }
 
+    public record DadosDoPerfil(
+            @NotBlank(message = "Dê um nome ao perfil") @Size(max = 50) @Pattern(regexp = "[\\p{L}0-9 _-]+",
+                    message = "Use só letras, números, espaço, - e _") String nome,
+            @Size(max = 200) String descricao) {
+    }
+
     public record ListaDePermissoes(List<String> permissoes) {
     }
 
@@ -147,6 +153,29 @@ public class UsuariosController {
     @PutMapping("/perfis/{perfilId}/permissoes")
     public ResponseEntity<Void> definirPermissoes(@PathVariable long perfilId, @RequestBody ListaDePermissoes dados) {
         servico.definirPermissoes(perfilId, dados.permissoes());
+        return ResponseEntity.noContent().build();
+    }
+
+    /** Troca o nome e a descricao (sem descricao, ela sai). Quem tem o cargo continua com ele. */
+    @Exige(value = {Permissoes.PERFIL_GERENCIAR}, confirmar = true)
+    @PutMapping("/perfis/{perfilId}")
+    public ResponseEntity<Void> alterarPerfil(@PathVariable long perfilId, @Valid @RequestBody DadosDoPerfil dados) {
+        servico.alterarPerfil(perfilId, dados.nome(), dados.descricao());
+        return ResponseEntity.noContent().build();
+    }
+
+    /** Tira o cargo das escolhas. So cargo que ninguem ativo usa; nada e apagado. */
+    @Exige(value = {Permissoes.PERFIL_GERENCIAR}, confirmar = true)
+    @PostMapping("/perfis/{perfilId}/desativar")
+    public ResponseEntity<Void> desativarPerfil(@PathVariable long perfilId) {
+        servico.mudarSituacaoDoPerfil(perfilId, false);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Exige(value = {Permissoes.PERFIL_GERENCIAR}, confirmar = true)
+    @PostMapping("/perfis/{perfilId}/reativar")
+    public ResponseEntity<Void> reativarPerfil(@PathVariable long perfilId) {
+        servico.mudarSituacaoDoPerfil(perfilId, true);
         return ResponseEntity.noContent().build();
     }
 

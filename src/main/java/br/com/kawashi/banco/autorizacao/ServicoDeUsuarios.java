@@ -209,8 +209,9 @@ public class ServicoDeUsuarios {
     public List<Map<String, Object>> perfis() {
         long empresa = empresa();
         List<String> todas = codigosDePermissao();
-        return jdbc.query("SELECT ID, NOME, DESCRICAO, FIXO, ATIVO FROM " + schemas.login("PERFIL") + " WHERE EMPRESA_ID = ?"
-                + " ORDER BY FIXO DESC, NOME", (r, n) -> {
+        return jdbc.query("SELECT p.ID, p.NOME, p.DESCRICAO, p.FIXO, p.ATIVO, (SELECT COUNT(*) FROM " + schemas.login("USUARIO_EMPRESA")
+                + " ue WHERE ue.PERFIL_ID = p.ID AND ue.ATIVO) FROM " + schemas.login("PERFIL") + " p WHERE p.EMPRESA_ID = ?"
+                + " ORDER BY p.FIXO DESC, p.NOME", (r, n) -> {
                     Map<String, Object> p = new LinkedHashMap<>();
                     long id = r.getLong(1);
                     boolean fixo = r.getBoolean(4);
@@ -219,6 +220,7 @@ public class ServicoDeUsuarios {
                     p.put("descricao", r.getString(3));
                     p.put("fixo", fixo);
                     p.put("ativo", r.getBoolean(5));
+                    p.put("usuariosAtivos", r.getLong(6));
                     p.put("permissoes", fixo ? todas : permissoesDoPerfil(id));
                     return p;
                 }, empresa);
@@ -237,10 +239,8 @@ public class ServicoDeUsuarios {
 
     public long criarPerfil(String nome, String descricao, List<String> permissoes) {
         long empresa = empresa();
-        String limpo = nome.strip().toUpperCase(java.util.Locale.ROOT);
-        if (autorizacao.perfilPorNome(empresa, limpo).isPresent()) {
-            throw new ConflitoException("Já existe o perfil " + limpo + " nesta empresa.");
-        }
+        String limpo = nomeDePerfil(nome);
+        exigirNomeLivre(empresa, limpo, null);
         Set<String> pedidas = validarPermissoes(permissoes);
         return autorizacao.criarPerfil(empresa, limpo, descricao, List.copyOf(pedidas), SessaoAtual.quemNoLog());
     }
@@ -271,7 +271,56 @@ public class ServicoDeUsuarios {
         }
     }
 
+    /**
+     * Troca o nome e a descricao do perfil. O vinculo aponta para o id: quem tem o cargo continua com
+     * ele, e o LOG_PERMISSAO guarda o nome de antes e o de depois.
+     */
+    public void alterarPerfil(long perfilId, String nome, String descricao) {
+        long empresa = empresa();
+        exigirPerfilEditavel(perfilId, empresa);
+        String limpo = nomeDePerfil(nome);
+        exigirNomeLivre(empresa, limpo, perfilId);
+        jdbc.update("UPDATE " + schemas.login("PERFIL") + " SET NOME = ?, DESCRICAO = ?, ATUALIZADO_POR = ? WHERE ID = ? AND EMPRESA_ID = ?",
+                limpo, descricao == null || descricao.isBlank() ? null : descricao.strip(), SessaoAtual.quemNoLog(), perfilId, empresa);
+    }
+
+    /**
+     * Desativa ou reativa o perfil. Em uso, nao desativa: quem garante, ate com um cargo dado no mesmo
+     * instante, e o banco (PERFIL_EM_USO_TRG); a conferencia daqui so da a mensagem com a quantidade.
+     */
+    public void mudarSituacaoDoPerfil(long perfilId, boolean ativo) {
+        long empresa = empresa();
+        exigirPerfilEditavel(perfilId, empresa);
+        if (!ativo) {
+            Long emUso = jdbc.queryForObject("SELECT COUNT(*) FROM " + schemas.login("USUARIO_EMPRESA") + " WHERE PERFIL_ID = ? AND ATIVO",
+                    Long.class, perfilId);
+            if (emUso != null && emUso > 0) {
+                throw new RegraDeNegocioException((emUso == 1 ? "1 pessoa tem" : emUso + " pessoas têm") + " este cargo: dê outro a "
+                        + (emUso == 1 ? "ela" : "elas") + " antes de desativar.");
+            }
+        }
+        jdbc.update("UPDATE " + schemas.login("PERFIL") + " SET ATIVO = ?, ATUALIZADO_POR = ? WHERE ID = ? AND EMPRESA_ID = ?",
+                ativo, SessaoAtual.quemNoLog(), perfilId, empresa);
+    }
+
     // ---- apoio ---------------------------------------------------------------------------------
+
+    private static String nomeDePerfil(String nome) {
+        return nome.strip().toUpperCase(java.util.Locale.ROOT);
+    }
+
+    /** O nome e unico na empresa, contando os desativados. {@code menosEste}: o proprio perfil, ao renomear. */
+    private void exigirNomeLivre(long empresa, String nome, Long menosEste) {
+        autorizacao.perfilPorNome(empresa, nome).filter(id -> !id.equals(menosEste)).ifPresent(id -> {
+            throw new ConflitoException("Já existe o perfil " + nome + " nesta empresa (veja também os desativados).");
+        });
+    }
+
+    private void exigirPerfilEditavel(long perfilId, long empresa) {
+        if (exigirPerfilDaEmpresa(perfilId, empresa, false)) {
+            throw new RegraDeNegocioException("O ADMINISTRADOR é fixo: não muda de nome nem é desativado.");
+        }
+    }
 
     private static long empresa() {
         return Autorizacao.empresaDoPedido().orElseThrow(() -> new IllegalStateException("Pedido sem empresa depois do filtro."));

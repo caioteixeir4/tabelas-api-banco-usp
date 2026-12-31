@@ -234,7 +234,8 @@ erDiagram
     classDef dado fill:#ddd0fb,stroke:#6b46b8,color:#28174e
 ```
 
-- `PERFIL` é o cargo. Toda empresa nasce com `ADMINISTRADOR` (fixo), `OPERADOR` e `CONSULTA`.
+- `PERFIL` é o cargo. Toda empresa nasce com `ADMINISTRADOR` (fixo), `OPERADOR` e `CONSULTA`, e cria,
+  renomeia e desativa os seus. Cargo em uso não se desativa.
 - `USUARIO_EMPRESA` guarda também quem mexeu por último (`ATUALIZADO_POR`); o histórico inteiro está no
   `LOG_PERMISSAO`.
 - Quem já tem conta recebe acesso a outra empresa por um convite (`CONVITE_VINCULO`), que só vira vínculo

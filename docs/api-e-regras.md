@@ -71,7 +71,7 @@ vínculo desativado e empresa inativada respondem igual. As mesmas conferências
 | Login (senha e passkey) | sem token: `POST /api/auth/senha/login`, `POST /api/auth/senha/segundo-fator`, `POST /api/auth/senha/esqueci`, `POST /api/auth/senha/redefinir`, `POST /api/auth/passkey/login/opcoes`, `POST /api/auth/passkey/login`, `POST /api/auth/convite/opcoes`, `POST /api/auth/convite`, `POST /api/auth/convite/senha`, `POST /api/auth/recuperacao`. Com token: `GET /api/auth/eu`, `POST /api/auth/senha`, `POST /api/auth/confirmar/senha`, `POST /api/auth/2fa/iniciar`, `POST /api/auth/2fa/ativar`, `POST /api/auth/2fa/desativar`, `POST /api/auth/2fa/perdi`, `PUT /api/auth/identificadores`, `GET /api/auth/dispositivos`, `DELETE /api/auth/dispositivos/{id}`, `GET /api/auth/atividade`, `GET /api/auth/empresas`, `POST /api/auth/empresa`, `GET/POST /api/auth/passkeys`, `POST /api/auth/passkeys/opcoes`, `DELETE /api/auth/passkeys/{id}`, `POST /api/auth/codigos-de-recuperacao`, `POST /api/auth/logout`, `POST /api/auth/sair-de-todos`, `GET /api/auth/termos`, `POST /api/auth/termos/aceite`, `POST /api/auth/confirmar/opcoes`, `POST /api/auth/confirmar`, `GET /api/auth/convites-de-vinculo`, `POST /api/auth/convites-de-vinculo/{id}/aceitar`, `POST /api/auth/convites-de-vinculo/{id}/recusar` |
 | Empresa (a da sessão) | `GET /api/empresas` (só a da sessão; filtros `cnpj`, `razaoSocial`, `ativa`), `GET/PUT /api/empresas/{id}` |
 | Plataforma | `GET/POST /api/plataforma/empresas`, `POST /api/plataforma/empresas/{id}/inativar`, `.../reativar`, `DELETE /api/plataforma/empresas/{id}` |
-| Usuários e perfis (administrador) | `GET/POST /api/usuarios`, `POST/GET /api/usuarios/convites-de-vinculo`, `POST /api/usuarios/convites-de-vinculo/{id}/cancelar`, `PUT /api/usuarios/{id}/perfil`, `POST /api/usuarios/{id}/desativar`, `.../reativar`, `.../convite`, `GET /api/usuarios/historico`, `GET/POST /api/perfis`, `PUT /api/perfis/{id}/permissoes`, `GET /api/permissoes` |
+| Usuários e perfis (administrador) | `GET/POST /api/usuarios`, `POST/GET /api/usuarios/convites-de-vinculo`, `POST /api/usuarios/convites-de-vinculo/{id}/cancelar`, `PUT /api/usuarios/{id}/perfil`, `POST /api/usuarios/{id}/desativar`, `.../reativar`, `.../convite`, `GET /api/usuarios/historico`, `GET/POST /api/perfis`, `PUT /api/perfis/{id}`, `POST /api/perfis/{id}/desativar`, `.../reativar`, `PUT /api/perfis/{id}/permissoes`, `GET /api/permissoes` |
 | Filial | `POST/GET /api/empresas/{empresaId}/filiais`, `GET/PUT/DELETE /api/filiais/{id}`, `POST /api/filiais/{id}/inativar`, `POST /api/filiais/{id}/reativar` |
 | Pessoa | `POST/GET /api/empresas/{empresaId}/pessoas` (filtros `tipo`, `ativa`), `GET/PUT/DELETE /api/pessoas/{id}`, `GET /api/pessoas/{id}/documento` (revela o documento inteiro), `POST /api/pessoas/{id}/inativar`, `POST /api/pessoas/{id}/reativar` |
 | Contato | `POST/GET /api/filiais/{filialId}/contatos`, `POST/GET /api/pessoas/{pessoaId}/contatos`, `GET/PUT/DELETE /api/contatos/{id}`, `GET /api/contatos/{id}/valor` (revela o valor inteiro) |
@@ -510,7 +510,17 @@ As tabelas e as travas do banco estão em `14_autorizacao.sql`, no repositório 
 | `PERFIL_GERENCIAR` (exclusiva: dar cargo, editar perfis) | ✓ | | |
 
 Esses são os perfis com que toda empresa nasce. O administrador muda o que OPERADOR e CONSULTA
-fazem e cria perfis novos; as permissões exclusivas não vão para eles.
+fazem e cria perfis novos; as permissões exclusivas não vão para eles. Ele também **renomeia, desativa e
+reativa** qualquer perfil, menos o ADMINISTRADOR:
+
+- **Renomear** não tira o cargo de ninguém: o vínculo aponta para o perfil, não para o nome. O nome é único na
+  empresa, contando os desativados.
+- **Desativar** só o que ninguém ativo usa. Se alguém tem o cargo, a resposta é `422` com a quantidade: dá-se
+  outro cargo antes. Nem com o cargo sendo dado no mesmo instante os dois passam: o banco trava o perfil.
+- **Desativado**, ninguém o recebe: nem usuário novo, nem troca de cargo, nem quem aceita um convite antigo, nem
+  quem volta a ter acesso (`422`: escolha outro cargo ou reative este).
+- Tudo fica no `LOG_PERMISSAO`: `PERFIL_RENOMEADO` (de, para), `PERFIL_DESCRICAO_ALTERADA`, `PERFIL_DESATIVADO`
+  e `PERFIL_REATIVADO`.
 
 ### O que cada cargo vê das pessoas
 
@@ -561,8 +571,10 @@ O administrador da empresa decide, cargo por cargo, o que o empregado vê. Exemp
 | `POST /api/usuarios/{id}/desativar`, `/reativar` | administrador (reativar: confirmado) | `204`; desativar derruba as sessões dele nesta empresa. Último administrador: `422` |
 | `POST /api/usuarios/{id}/convite` | administrador, confirmado | `202` `{ enviadoPara }`: convite novo no e-mail da conta, só para quem é só desta empresa (senão `404` ou `422`) |
 | `GET /api/usuarios/historico` | administrador | o `LOG_PERMISSAO` da empresa (últimas 200 linhas) |
-| `GET /api/perfis`, `GET /api/permissoes` | administrador | perfis da empresa com as permissões de cada um; a lista de permissões |
+| `GET /api/perfis`, `GET /api/permissoes` | administrador | perfis da empresa (também os desativados) com as permissões e `usuariosAtivos` de cada um; a lista de permissões |
 | `POST /api/perfis` `{ "nome", "descricao", "permissoes" }` | administrador, confirmado | `201`. Nome repetido: `409`; permissão exclusiva ou desconhecida: `422` |
+| `PUT /api/perfis/{id}` `{ "nome", "descricao" }` | administrador, confirmado | `204`. Nome repetido: `409`; ADMINISTRADOR: `422`; de outra empresa: `404` |
+| `POST /api/perfis/{id}/desativar`, `/reativar` | administrador, confirmado | `204`. Em uso ou ADMINISTRADOR: `422`; de outra empresa: `404` |
 | `PUT /api/perfis/{id}/permissoes` `{ "permissoes" }` | administrador, confirmado | `204`: o perfil fica com exatamente essas (as que saem são desativadas). ADMINISTRADOR ou permissão exclusiva: `422` |
 | `POST /api/plataforma/empresas` | administrador da plataforma, confirmado | `201` `{ empresaId, usuarioId, enviadoPara }`: a empresa, os perfis padrão, a pessoa e o usuário do primeiro administrador, o vínculo e o convite, numa transação só. O segredo do convite vai só para o e-mail do administrador novo |
 | `GET /api/plataforma/empresas`, `POST .../{id}/inativar`, `.../reativar`, `DELETE .../{id}` | administrador da plataforma (fora o `GET`, confirmado) | todas as empresas; inativar e reativar. Excluir só empresa sem filiais, pessoas e perfis (`409` senão: se inativa) |
@@ -802,7 +814,7 @@ o site oferece senha e código, ou passkey).
 |---|---|
 | cadastrar ou remover passkey, gerar códigos de recuperação | `ServicoDeLogin` (quem entrou com código de recuperação cadastra a passkey nova sem isso: é a própria recuperação) |
 | iniciar ou desligar o 2FA, mudar identificadores, criar a primeira senha de quem só tinha passkey | `ServicoDeSenha` (a sessão `CONFIGURAR_2FA` ativa o 2FA sem isso; trocar a senha pede a atual no lugar) |
-| criar usuário, trocar cargo, reativar acesso, convite novo, criar perfil, mudar permissões de perfil | `@Exige(..., confirmar = true)` no `FiltroDePermissao` |
+| criar usuário, trocar cargo, reativar acesso, convite novo, criar, renomear, desativar e reativar perfil, mudar permissões de perfil | `@Exige(..., confirmar = true)` no `FiltroDePermissao` |
 | criar, inativar, reativar e excluir empresa (plataforma) | idem |
 
 | Rota | Resposta |

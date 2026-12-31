@@ -148,6 +148,7 @@ O que o **banco** garante, mesmo para quem contorna a API (provado no teste caix
 | Toda empresa tem pelo menos um administrador ativo | gatilho composto em `USUARIO_EMPRESA`: depois de cada alteração, trava o perfil ADMINISTRADOR da empresa e conta; zero recusa (`ORA-20103`). A trava faz dois administradores que se rebaixam ao mesmo tempo passarem um de cada vez |
 | O perfil do vínculo é da mesma empresa | chave estrangeira composta para `UK_PERFIL_ID_EMPRESA` |
 | Só o ADMINISTRADOR dá cargo | `EXCLUSIVA_ADMIN` + gatilho de `PERFIL_PERMISSAO` (`ORA-20108`) |
+| Cargo em uso não é desativado, e desativado ninguém recebe | gatilhos `PERFIL_EM_USO_TRG` (`ORA-20102`) e de `USUARIO_EMPRESA` (`ORA-20110`), que travam a mesma linha do `PERFIL`: valem também com os dois ao mesmo tempo |
 | O ADMINISTRADOR não se edita | gatilhos de `PERFIL` e `PERFIL_PERMISSAO` (`ORA-20101`, `ORA-20107`); no máximo um fixo por empresa (índice único) |
 | Quem fez cada mudança fica registrado | a API é obrigada a informar `USUARIO:<id>` ou `SCRIPT:<nome>` (`ORA-20104` senão); direto no banco, vale a conta de quem está conectado |
 | Nenhuma troca passa sem log | os gatilhos gravam no `LOG_PERMISSAO`; a API nem tem `INSERT` nele |

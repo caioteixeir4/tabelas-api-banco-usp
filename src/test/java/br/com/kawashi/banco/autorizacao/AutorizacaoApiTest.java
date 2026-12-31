@@ -342,6 +342,79 @@ class AutorizacaoApiTest {
         api.post("/api/perfis", "{\"nome\":\"x\",\"permissoes\":[\"NAO_EXISTE\"]}").andExpect(status().isUnprocessableEntity());
     }
 
+    @Test
+    void administradorRenomeiaOCargoEQuemTemContinuaComEle() throws Exception {
+        long id = perfil(admin.empresaId(), "OPERADOR");
+        Api operador = usuarios.api(mvc, usuarios.naEmpresa(admin.empresaId(), "OPERADOR"));
+
+        api.put("/api/perfis/" + id, "{\"nome\":\" vendedor \",\"descricao\":\"Cuida das vendas\"}").andExpect(status().isNoContent());
+        api.get("/api/perfis").andExpect(jsonPath("$[?(@.id == " + id + ")].nome").value("VENDEDOR"))
+                .andExpect(jsonPath("$[?(@.id == " + id + ")].descricao").value("Cuida das vendas"))
+                .andExpect(jsonPath("$[?(@.id == " + id + ")].usuariosAtivos").value(1));
+        operador.get("/api/empresas/" + admin.empresaId() + "/pessoas").andExpect(status().isOk());
+        assertThat(eventosDePerfil()).containsExactly("PERFIL_RENOMEADO:OPERADOR>VENDEDOR:USUARIO:" + admin.usuarioId(),
+                "PERFIL_DESCRICAO_ALTERADA:>VENDEDOR:USUARIO:" + admin.usuarioId());
+
+        // Salvar igual nao e mudanca; nome de outro cargo, invalido ou vazio e recusado.
+        api.put("/api/perfis/" + id, "{\"nome\":\"Vendedor\",\"descricao\":\"Cuida das vendas\"}").andExpect(status().isNoContent());
+        assertThat(eventosDePerfil()).hasSize(2);
+        api.put("/api/perfis/" + id, "{\"nome\":\"consulta\"}").andExpect(status().isConflict());
+        api.put("/api/perfis/" + id, "{\"nome\":\"Administrador\"}").andExpect(status().isConflict());
+        api.put("/api/perfis/" + id, "{\"nome\":\"<b>x</b>\"}").andExpect(status().isBadRequest());
+        api.put("/api/perfis/" + id, "{\"nome\":\"  \"}").andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void cargoEmUsoNaoSeDesativaEDesativadoNinguemRecebe() throws Exception {
+        long id = perfil(admin.empresaId(), "OPERADOR");
+        long consulta = perfil(admin.empresaId(), "CONSULTA");
+        UsuarioDeTeste.Criado joao = usuarios.naEmpresa(admin.empresaId(), "OPERADOR");
+        String doJoao = "/api/usuarios/" + joao.usuarioId();
+
+        api.post("/api/perfis/" + id + "/desativar").andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.detail").value(containsString("1 pessoa tem")));
+
+        // Sem acesso, ele nao conta como uso: o cargo sai, e o acesso so volta com outro cargo.
+        api.post(doJoao + "/desativar").andExpect(status().isNoContent());
+        api.post("/api/perfis/" + id + "/desativar").andExpect(status().isNoContent());
+        api.post("/api/perfis/" + id + "/desativar").andExpect(status().isNoContent());   // de novo: nada muda
+        api.get("/api/perfis").andExpect(jsonPath("$[?(@.id == " + id + ")].ativo").value(false));
+        api.post(doJoao + "/reativar").andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.detail").value(containsString("desativado")));
+        api.put(doJoao + "/perfil", "{\"perfilId\":" + consulta + "}").andExpect(status().isNoContent());
+        api.post(doJoao + "/reativar").andExpect(status().isNoContent());
+        api.put(doJoao + "/perfil", "{\"perfilId\":" + id + "}").andExpect(status().isUnprocessableEntity());
+        api.post("/api/perfis", "{\"nome\":\"operador\",\"permissoes\":[]}").andExpect(status().isConflict());
+
+        api.post("/api/perfis/" + id + "/reativar").andExpect(status().isNoContent());
+        api.put(doJoao + "/perfil", "{\"perfilId\":" + id + "}").andExpect(status().isNoContent());
+        assertThat(eventosDePerfil()).containsExactly("PERFIL_DESATIVADO:OPERADOR>:USUARIO:" + admin.usuarioId(),
+                "PERFIL_REATIVADO:>OPERADOR:USUARIO:" + admin.usuarioId());
+    }
+
+    @Test
+    void ninguemMexeNoAdministradorNemNoCargoDeOutraEmpresa() throws Exception {
+        long fixo = perfil(admin.empresaId(), "ADMINISTRADOR");
+        long deOutra = perfil(usuarios.novo().empresaId(), "OPERADOR");
+        long daqui = perfil(admin.empresaId(), "OPERADOR");
+        api.put("/api/perfis/" + fixo, "{\"nome\":\"chefe\"}").andExpect(status().isUnprocessableEntity());
+        api.post("/api/perfis/" + fixo + "/desativar").andExpect(status().isUnprocessableEntity());
+        api.put("/api/perfis/" + deOutra, "{\"nome\":\"invadido\"}").andExpect(status().isNotFound());
+        api.post("/api/perfis/" + deOutra + "/desativar").andExpect(status().isNotFound());
+        api.post("/api/perfis/" + deOutra + "/reativar").andExpect(status().isNotFound());
+
+        Api operador = usuarios.api(mvc, usuarios.naEmpresa(admin.empresaId(), "OPERADOR"));
+        operador.put("/api/perfis/" + daqui, "{\"nome\":\"chefe\"}").andExpect(status().isForbidden());
+        operador.post("/api/perfis/" + daqui + "/desativar").andExpect(status().isForbidden());
+    }
+
+    /** O que o banco gravou sobre os cargos desta empresa, fora a criacao: "evento:de>para:quem". */
+    private java.util.List<String> eventosDePerfil() {
+        return jdbc.queryForList("SELECT EVENTO || ':' || PERFIL_ANTERIOR || '>' || PERFIL_NOVO || ':' || FEITO_POR FROM " + schemas.log("LOG_PERMISSAO")
+                + " WHERE EMPRESA_ID = ? AND EVENTO IN ('PERFIL_RENOMEADO', 'PERFIL_DESCRICAO_ALTERADA', 'PERFIL_DESATIVADO', 'PERFIL_REATIVADO') ORDER BY ORDEM",
+                String.class, admin.empresaId());
+    }
+
     private long perfil(long empresaId, String nome) {
         return jdbc.queryForObject("SELECT ID FROM " + schemas.login("PERFIL") + " WHERE EMPRESA_ID = ? AND NOME = ?", Long.class, empresaId, nome);
     }

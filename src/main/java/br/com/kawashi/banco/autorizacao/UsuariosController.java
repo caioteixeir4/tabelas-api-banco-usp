@@ -21,8 +21,9 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 /**
- * Usuarios, cargos e perfis da empresa da sessao. Tudo aqui e exclusivo do ADMINISTRADOR
- * (USUARIO_GERENCIAR e PERFIL_GERENCIAR so existem nele).
+ * Usuarios, cargos e perfis da empresa da sessao: do ADMINISTRADOR e de quem ele liberou. Sao duas
+ * liberacoes: USUARIO_GERENCIAR (criar, convidar, tirar e devolver o acesso) e PERFIL_GERENCIAR (criar e editar
+ * cargos, trocar o cargo de alguem). Quais cargos e pessoas cada um alcanca, o servico confere.
  */
 @RestController
 @RequestMapping("/api")
@@ -64,13 +65,13 @@ public class UsuariosController {
         this.servico = servico;
     }
 
-    @Exige({Permissoes.USUARIO_GERENCIAR})
+    @Exige({Permissoes.USUARIO_GERENCIAR, Permissoes.PERFIL_GERENCIAR})
     @GetMapping("/usuarios")
     public List<Map<String, Object>> listar() {
         return servico.listar();
     }
 
-    /** Criar o usuario ja da o cargo: precisa das duas permissoes (as duas sao so do administrador). */
+    /** Criar o usuario ja da o primeiro cargo: so um que esteja ao alcance de quem cria. */
     @Exige(value = {Permissoes.USUARIO_GERENCIAR}, confirmar = true)
     @PostMapping("/usuarios")
     public ResponseEntity<ServicoDeUsuarios.Enviado> criar(@Valid @RequestBody NovoUsuario dados) {
@@ -136,7 +137,8 @@ public class UsuariosController {
         return servico.historico();
     }
 
-    @Exige({Permissoes.PERFIL_GERENCIAR})
+    /** Quem cuida so dos usuarios tambem le: precisa escolher o cargo de quem entra. */
+    @Exige({Permissoes.PERFIL_GERENCIAR, Permissoes.USUARIO_GERENCIAR})
     @GetMapping("/perfis")
     public List<Map<String, Object>> perfis() {
         return servico.perfis();
@@ -179,7 +181,7 @@ public class UsuariosController {
         return ResponseEntity.noContent().build();
     }
 
-    @Exige({Permissoes.PERFIL_GERENCIAR})
+    @Exige({Permissoes.PERFIL_GERENCIAR, Permissoes.USUARIO_GERENCIAR})
     @GetMapping("/permissoes")
     public List<Map<String, Object>> permissoes() {
         return servico.permissoes();

@@ -39,7 +39,7 @@ public class AutenticacaoFilter extends OncePerRequestFilter {
     /** Quem entrou com codigo de recuperacao: cadastra uma passkey nova OU define uma senha nova (e desliga o 2FA, se perdeu o app). */
     private static final Set<String> PERMITIDOS_SO_PARA_CADASTRAR = Set.of("/api/auth/passkeys", "/api/auth/passkeys/opcoes",
             "/api/auth/logout", "/api/auth/eu", "/api/auth/senha", "/api/auth/2fa/perdi");
-    /** Administrador que entrou com senha e ainda nao tem 2FA: so ativa o 2FA (e le os termos). */
+    /** Quem cuida de acessos (administrador ou liberado por ele), entrou com senha e ainda nao tem 2FA: so ativa o 2FA (e le os termos). */
     private static final Set<String> PERMITIDOS_SO_PARA_2FA = Set.of("/api/auth/2fa/iniciar", "/api/auth/2fa/ativar",
             "/api/auth/logout", "/api/auth/eu", "/api/auth/termos", "/api/auth/termos/aceite");
 
@@ -79,7 +79,7 @@ public class AutenticacaoFilter extends OncePerRequestFilter {
             return;
         }
         if ("CONFIGURAR_2FA".equals(sessao.get().escopo()) && !PERMITIDOS_SO_PARA_2FA.contains(requisicao.getRequestURI())) {
-            recusar(resposta, 403, "Ative o 2FA", "Administrador precisa do segundo fator: ative o app autenticador para continuar.");
+            recusar(resposta, 403, "Ative o 2FA", "Quem cuida do acesso de outras pessoas precisa do segundo fator: ative o app autenticador para continuar.");
             return;
         }
         SessaoAtual.guardar(requisicao, sessao.get());

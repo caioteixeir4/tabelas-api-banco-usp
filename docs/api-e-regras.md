@@ -56,7 +56,7 @@ o registro é da empresa da sessão.
 | 17 | `LimiteDePedidosFilter` | até 600 pedidos por minuto deste IP | `429` com `Retry-After` |
 | 20 | `AutenticacaoFilter` | token válido, exceto nas cerimônias de login (passkey, senha, convite, recuperação) | `401`, sempre a mesma resposta |
 | 20 | `AutenticacaoFilter` | sessão `CADASTRAR_PASSKEY` ou `CONFIGURAR_2FA` só nas rotas permitidas | `403` |
-| depois | `FiltroDePermissao` (fora de `/api/auth`) | a rota tem `@Exige`; termos aceitos; 2FA ativo, se é administrador que entrou com senha; sessão com empresa e perfil com a permissão (nas rotas da plataforma, ser administrador dela); confirmação recente, se a rota dá poder | `403`, dizendo o que falta |
+| depois | `FiltroDePermissao` (fora de `/api/auth`) | a rota tem `@Exige`; termos aceitos; 2FA ativo, se cuida do acesso de outros e entrou com senha; sessão com empresa e perfil com a permissão (nas rotas da plataforma, ser administrador dela); confirmação recente, se a rota dá poder | `403`, dizendo o que falta |
 | depois | Controlador | formato dos campos | `400` |
 | depois | Serviço | o registro é desta empresa; regras de negócio | `404`; `409` ou `422` |
 
@@ -71,7 +71,7 @@ vínculo desativado e empresa inativada respondem igual. As mesmas conferências
 | Login (senha e passkey) | sem token: `POST /api/auth/senha/login`, `POST /api/auth/senha/segundo-fator`, `POST /api/auth/senha/esqueci`, `POST /api/auth/senha/redefinir`, `POST /api/auth/passkey/login/opcoes`, `POST /api/auth/passkey/login`, `POST /api/auth/convite/opcoes`, `POST /api/auth/convite`, `POST /api/auth/convite/senha`, `POST /api/auth/recuperacao`. Com token: `GET /api/auth/eu`, `POST /api/auth/senha`, `POST /api/auth/confirmar/senha`, `POST /api/auth/2fa/iniciar`, `POST /api/auth/2fa/ativar`, `POST /api/auth/2fa/desativar`, `POST /api/auth/2fa/perdi`, `PUT /api/auth/identificadores`, `GET /api/auth/dispositivos`, `DELETE /api/auth/dispositivos/{id}`, `GET /api/auth/atividade`, `GET /api/auth/empresas`, `POST /api/auth/empresa`, `GET/POST /api/auth/passkeys`, `POST /api/auth/passkeys/opcoes`, `DELETE /api/auth/passkeys/{id}`, `POST /api/auth/codigos-de-recuperacao`, `POST /api/auth/logout`, `POST /api/auth/sair-de-todos`, `GET /api/auth/termos`, `POST /api/auth/termos/aceite`, `POST /api/auth/confirmar/opcoes`, `POST /api/auth/confirmar`, `GET /api/auth/convites-de-vinculo`, `POST /api/auth/convites-de-vinculo/{id}/aceitar`, `POST /api/auth/convites-de-vinculo/{id}/recusar` |
 | Empresa (a da sessão) | `GET /api/empresas` (só a da sessão; filtros `cnpj`, `razaoSocial`, `ativa`), `GET/PUT /api/empresas/{id}` |
 | Plataforma | `GET/POST /api/plataforma/empresas`, `POST /api/plataforma/empresas/{id}/inativar`, `.../reativar`, `DELETE /api/plataforma/empresas/{id}` |
-| Usuários e perfis (administrador) | `GET/POST /api/usuarios`, `POST/GET /api/usuarios/convites-de-vinculo`, `POST /api/usuarios/convites-de-vinculo/{id}/cancelar`, `PUT /api/usuarios/{id}/perfil`, `POST /api/usuarios/{id}/desativar`, `.../reativar`, `.../convite`, `GET /api/usuarios/historico`, `GET/POST /api/perfis`, `PUT /api/perfis/{id}`, `POST /api/perfis/{id}/desativar`, `.../reativar`, `PUT /api/perfis/{id}/permissoes`, `GET /api/permissoes` |
+| Usuários e perfis (administrador, ou cargo que ele liberou) | `GET/POST /api/usuarios`, `POST/GET /api/usuarios/convites-de-vinculo`, `POST /api/usuarios/convites-de-vinculo/{id}/cancelar`, `PUT /api/usuarios/{id}/perfil`, `POST /api/usuarios/{id}/desativar`, `.../reativar`, `.../convite`, `GET /api/usuarios/historico`, `GET/POST /api/perfis`, `PUT /api/perfis/{id}`, `POST /api/perfis/{id}/desativar`, `.../reativar`, `PUT /api/perfis/{id}/permissoes`, `GET /api/permissoes` |
 | Filial | `POST/GET /api/empresas/{empresaId}/filiais`, `GET/PUT/DELETE /api/filiais/{id}`, `POST /api/filiais/{id}/inativar`, `POST /api/filiais/{id}/reativar` |
 | Pessoa | `POST/GET /api/empresas/{empresaId}/pessoas` (filtros `tipo`, `ativa`), `GET/PUT/DELETE /api/pessoas/{id}`, `GET /api/pessoas/{id}/documento` (revela o documento inteiro), `POST /api/pessoas/{id}/inativar`, `POST /api/pessoas/{id}/reativar` |
 | Contato | `POST/GET /api/filiais/{filialId}/contatos`, `POST/GET /api/pessoas/{pessoaId}/contatos`, `GET/PUT/DELETE /api/contatos/{id}`, `GET /api/contatos/{id}/valor` (revela o valor inteiro) |
@@ -343,7 +343,8 @@ QR code é gerado na própria API (biblioteca ZXing core) e vai como uma matriz 
 desenha em SVG: nenhum serviço de imagem de fora vê o segredo. O relógio é o do banco (UTC), o mesmo
 para todas as instâncias da API.
 
-**2FA obrigatório para administrador.** Quem é ADMINISTRADOR de alguma empresa, ou administrador da
+**2FA obrigatório para quem cuida do acesso dos outros.** Quem é ADMINISTRADOR de alguma empresa, tem um
+cargo com uma [liberação de gestão de acessos](#quem-cuida-dos-usuários-e-dos-cargos), ou é administrador da
 plataforma, e entra **com senha** sem ter o 2FA, recebe uma sessão de escopo `CONFIGURAR_2FA`: só
 `/api/auth/2fa/iniciar`, `/2fa/ativar`, `/logout`, `/eu`, `/termos` e `/termos/aceite` respondem; o
 resto dá `403` "Ative o 2FA". Ao ativar, a API emite um token `COMPLETO` novo e revoga o anterior
@@ -355,12 +356,12 @@ resto dá `403` "Ative o 2FA". Ao ativar, a API emite um token `COMPLETO` novo e
 | `POST /api/auth/senha/segundo-fator` `{ "desafio", "codigo", "confiar", "nomeDoComputador" }` | `200` com o token (e `dispositivo`, o segredo do computador de confiança, se `confiar`). Código errado: `422` com um desafio **novo** (tenta de novo sem redigitar a senha), até os limites da conta e do IP. Desafio inválido ou vencido: `401` |
 | `POST /api/auth/senha/esqueci` `{ "identificador" }` | `204`, sempre (exista a conta ou não), e nunca antes de 400 ms: criar o link demora mais que não achar a conta, e a diferença de tempo contaria quem tem conta |
 | `POST /api/auth/senha/redefinir` `{ "convite", "senha", "codigo" }` | `204`. Link inválido, usado ou vencido: `401`. Conta com 2FA sem o código, ou com o código errado: `422` `{ "precisaCodigo": true }` |
-| `POST /api/auth/convite/senha` `{ "convite", "senha" }` | `200` com o token e os `codigosDeRecuperacao`, como o convite com passkey (vale para convite `CADASTRO` ou `NOVA_PASSKEY`). Administrador sem 2FA recebe o escopo `CONFIGURAR_2FA` |
+| `POST /api/auth/convite/senha` `{ "convite", "senha" }` | `200` com o token e os `codigosDeRecuperacao`, como o convite com passkey (vale para convite `CADASTRO` ou `NOVA_PASSKEY`). Quem cuida de acessos e não tem 2FA recebe o escopo `CONFIGURAR_2FA` |
 | `POST /api/auth/senha` `{ "atual", "nova" }` | `204`: cria ou troca a senha (ver abaixo). Senha atual errada: `422` |
 | `POST /api/auth/confirmar/senha` `{ "senha", "codigo" }` | `204`: a sessão fica confirmada, como na confirmação com passkey. Recusa: `422` |
 | `POST /api/auth/2fa/iniciar` | `200` `{ segredo, uri, qr }`: o segredo novo (ainda não vale), o `otpauth://` e a matriz do QR code |
 | `POST /api/auth/2fa/ativar` `{ "codigo" }` | `204` (ou `200` com o token novo, para a sessão `CONFIGURAR_2FA`). Código errado: `422` |
-| `POST /api/auth/2fa/desativar` `{ "codigo" }` | `204`, com um código atual. Recusado (`422`) para administrador e enquanto o login pelo celular estiver ligado |
+| `POST /api/auth/2fa/desativar` `{ "codigo" }` | `204`, com um código atual. Recusado (`422`) para quem cuida de acessos e enquanto o login pelo celular estiver ligado |
 | `POST /api/auth/2fa/perdi` | `204`: desliga o 2FA sem o código do app, só na sessão de um código de recuperação (outra sessão: `403`; 2FA já desligado: `422`) |
 | `PUT /api/auth/identificadores` `{ "nomeUsuario", "celular", "loginPorCelular" }` | `200` com os identificadores. `null` = não mexe, `""` = tira. Nome de usuário ou celular que já é de outra conta: `409` |
 | `GET /api/auth/dispositivos`, `DELETE /api/auth/dispositivos/{id}` | os computadores de confiança `{ id, nome, ip, criadoEm, ultimoUsoEm, expiraEm }`; revogar um: `204` |
@@ -472,9 +473,10 @@ As tabelas e as travas do banco estão em `14_autorizacao.sql`, no repositório 
 - **As permissões são lidas do banco a cada pedido.** Trocar o cargo de alguém vale na hora, sem
   esperar a pessoa sair. Tirar o acesso derruba as sessões dela naquela empresa, e o token deixa de
   valer mesmo se o vínculo for desativado por outro caminho (a validação confere o vínculo).
-- **Só o ADMINISTRADOR dá cargo.** As permissões de dar cargo e de gerenciar usuários são exclusivas
-  dele, e o banco recusa colocá-las em outro perfil. O ADMINISTRADOR tem todas as permissões e não se
-  edita.
+- **Quem manda nos acessos é o ADMINISTRADOR.** Ele pode liberar a um cargo da empresa o cuidado dos
+  usuários, o dos cargos, ou os dois; só ele dá ou tira a liberação, e quem a recebe não aumenta o próprio
+  poder. As regras estão em [Quem cuida dos usuários e dos cargos](#quem-cuida-dos-usuários-e-dos-cargos).
+  O ADMINISTRADOR tem todas as permissões e não se edita.
 - **Toda empresa tem sempre pelo menos um administrador ativo.** A troca de cargo ou a desativação que
   deixaria a empresa sem nenhum responde `422`; quem recusa é o banco, com trava por empresa (dois
   administradores se rebaixando ao mesmo tempo passam um de cada vez).
@@ -506,11 +508,11 @@ As tabelas e as travas do banco estão em `14_autorizacao.sql`, no repositório 
 | `TIPO_CLIENTE`, `TIPO_COLABORADOR`, `TIPO_SOCIO`, `TIPO_FORNECEDOR` (quais pessoas) | ✓ | ✓ | ✓ |
 | `PESSOA_DOCUMENTO_LER`, `PESSOA_CONTATO_LER`, `PESSOA_ENDERECO_LER`, `PESSOA_FUNCAO_LER` (quais dados) | ✓ | ✓ | ✓ |
 | `DOCUMENTO_REVELAR` (CPF/CNPJ inteiro), `CONTATO_REVELAR` (e-mail e telefone inteiros) | ✓ | | |
-| `USUARIO_GERENCIAR` (exclusiva) | ✓ | | |
-| `PERFIL_GERENCIAR` (exclusiva: dar cargo, editar perfis) | ✓ | | |
+| `USUARIO_GERENCIAR` (cuidar dos usuários; só o ADMINISTRADOR libera) | ✓ | | |
+| `PERFIL_GERENCIAR` (cuidar dos cargos; só o ADMINISTRADOR libera) | ✓ | | |
 
 Esses são os perfis com que toda empresa nasce. O administrador muda o que OPERADOR e CONSULTA
-fazem e cria perfis novos; as permissões exclusivas não vão para eles. Ele também **renomeia, desativa e
+fazem e cria perfis novos. Ele também **renomeia, desativa e
 reativa** qualquer perfil, menos o ADMINISTRADOR:
 
 - **Renomear** não tira o cargo de ninguém: o vínculo aponta para o perfil, não para o nome. O nome é único na
@@ -521,6 +523,40 @@ reativa** qualquer perfil, menos o ADMINISTRADOR:
   quem volta a ter acesso (`422`: escolha outro cargo ou reative este).
 - Tudo fica no `LOG_PERMISSAO`: `PERFIL_RENOMEADO` (de, para), `PERFIL_DESCRICAO_ALTERADA`, `PERFIL_DESATIVADO`
   e `PERFIL_REATIVADO`.
+
+### Quem cuida dos usuários e dos cargos
+
+O dono da empresa pode querer que o sócio também cuide disso. Ele cria o cargo (SOCIO, por exemplo) e marca uma
+das duas liberações, ou as duas:
+
+| Liberação | O que abre |
+|---|---|
+| `USUARIO_GERENCIAR` | criar usuário e convidar (já com o primeiro cargo), cancelar convite, mandar convite novo, tirar e devolver o acesso |
+| `PERFIL_GERENCIAR` | criar, editar, renomear e desativar cargos, e trocar o cargo de quem já tem acesso |
+
+Quem recebe a liberação **não vira administrador**. Uma regra só resolve todos os casos, a do **alcance**: ele
+só mexe em cargo que não é o ADMINISTRADOR, não tem nenhuma liberação e não pode nada que o dele não possa.
+Daí sai que:
+
+- **ninguém muda o próprio cargo**, nem para menos: ele tem a liberação, então está fora do alcance;
+- ninguém mexe no ADMINISTRADOR, nem em quem tem a mesma liberação;
+- ninguém dá uma permissão que não tem: quem não vê o CPF não cria um cargo que vê;
+- **só o ADMINISTRADOR dá ou tira uma liberação**. Tirar vale na hora, com a pessoa logada.
+
+O desenho está em [`diagramas.md`](diagramas.md#quem-mexe-no-cargo-de-quem). Fora do alcance, a API responde `403`
+dizendo o porquê (`Autorizacao.cargosAoAlcance`, em `ServicoDeUsuarios`), e as listas trazem `aoAlcance` e
+`possoDar` para a tela só oferecer o que dá para fazer. **O banco confere de novo**, sem confiar na API: o autor
+que ela informa (`USUARIO:<id>`) tem de ter a liberação naquela empresa (`ORA-20117`) e o cargo tem de estar ao
+alcance dele (`ORA-20118`); liberação dada ou tirada por outro que não o ADMINISTRADOR é `ORA-20108`.
+
+- **A liberação não abre dado escondido.** Quem cuida dos usuários vê o nome de todos eles, porque precisa; a
+  função no cadastro (`cargo`), só com `PESSOA_FUNCAO_LER`, e não cria acesso para pessoa de um tipo que não vê
+  (`404`).
+- **2FA:** quem recebe uma liberação passa a precisar do segundo fator, como o administrador.
+- **Convite vale enquanto quem convidou puder dar aquele cargo.** Se perdeu a liberação ou saiu da empresa, o
+  aceite responde `409` e pede um convite novo.
+- **Convite novo de recuperação** para alguém fora do alcance é recusado pela API; esse caso não muda cargo
+  nenhum, então o banco não o confere.
 
 ### O que cada cargo vê das pessoas
 
@@ -564,20 +600,23 @@ O administrador da empresa decide, cargo por cargo, o que o empregado vê. Exemp
 |---|---|---|
 | `GET /api/auth/empresas` | logado | as empresas em que entra, com o cargo em cada uma |
 | `POST /api/auth/empresa` `{ "empresaId" }` | logado | `200` com um token **novo** preso à empresa (o anterior cai). Sem vínculo: `404` |
-| `GET /api/auth/eu` | logado | também `empresaId`, `permissoes` (na empresa da sessão), `adminPlataforma`, `termosPendentes` e `exige2fa` (a sessão entrou com senha e ganhou poder de administrador depois: até ativar o 2FA, as rotas de negócio dão `403`) |
-| `GET /api/usuarios` | administrador | o painel (`V_USUARIO_ACESSOS`): nome, `pessoaId`, cargo, perfil, situação, passkeys, `temSenha`, `doisFatores`, último login |
-| `POST /api/usuarios` `{ "pessoaId", "email", "perfilId" }` | administrador, confirmado | `202` `{ enviadoPara }`: o convite foi para o e-mail. A resposta é a MESMA se o e-mail já tem conta (aí nada é criado e o dono do e-mail é avisado). Pessoa ou perfil de outra empresa: `404`; pessoa que já tem usuário: `409` |
-| `PUT /api/usuarios/{id}/perfil` `{ "perfilId" }` | administrador, confirmado | `204`. Último administrador: `422` |
-| `POST /api/usuarios/{id}/desativar`, `/reativar` | administrador (reativar: confirmado) | `204`; desativar derruba as sessões dele nesta empresa. Último administrador: `422` |
-| `POST /api/usuarios/{id}/convite` | administrador, confirmado | `202` `{ enviadoPara }`: convite novo no e-mail da conta, só para quem é só desta empresa (senão `404` ou `422`) |
-| `GET /api/usuarios/historico` | administrador | o `LOG_PERMISSAO` da empresa (últimas 200 linhas) |
-| `GET /api/perfis`, `GET /api/permissoes` | administrador | perfis da empresa (também os desativados) com as permissões e `usuariosAtivos` de cada um; a lista de permissões |
-| `POST /api/perfis` `{ "nome", "descricao", "permissoes" }` | administrador, confirmado | `201`. Nome repetido: `409`; permissão exclusiva ou desconhecida: `422` |
-| `PUT /api/perfis/{id}` `{ "nome", "descricao" }` | administrador, confirmado | `204`. Nome repetido: `409`; ADMINISTRADOR: `422`; de outra empresa: `404` |
-| `POST /api/perfis/{id}/desativar`, `/reativar` | administrador, confirmado | `204`. Em uso ou ADMINISTRADOR: `422`; de outra empresa: `404` |
-| `PUT /api/perfis/{id}/permissoes` `{ "permissoes" }` | administrador, confirmado | `204`: o perfil fica com exatamente essas (as que saem são desativadas). ADMINISTRADOR ou permissão exclusiva: `422` |
+| `GET /api/auth/eu` | logado | também `empresaId`, `permissoes` (na empresa da sessão), `adminPlataforma`, `termosPendentes` e `exige2fa` (a sessão entrou com senha e ganhou poder sobre os acessos depois: até ativar o 2FA, as rotas de negócio dão `403`) |
+| `GET /api/usuarios` | usuários ou cargos | o painel (`V_USUARIO_ACESSOS`): nome, `pessoaId`, cargo, perfil, `aoAlcance`, situação, passkeys, `temSenha`, `doisFatores`, último login |
+| `POST /api/usuarios` `{ "pessoaId", "email", "perfilId" }` | usuários, confirmado | `202` `{ enviadoPara }`: o convite foi para o e-mail. A resposta é a MESMA se o e-mail já tem conta (aí nada é criado e o dono do e-mail é avisado). Pessoa ou perfil de outra empresa: `404`; pessoa que já tem usuário: `409` |
+| `PUT /api/usuarios/{id}/perfil` `{ "perfilId" }` | cargos, confirmado | `204`. Último administrador: `422` |
+| `POST /api/usuarios/{id}/desativar`, `/reativar` | usuários (reativar: confirmado) | `204`; desativar derruba as sessões dele nesta empresa. Último administrador: `422` |
+| `POST /api/usuarios/{id}/convite` | usuários, confirmado | `202` `{ enviadoPara }`: convite novo no e-mail da conta, só para quem é só desta empresa (senão `404` ou `422`) |
+| `GET /api/usuarios/historico` | usuários ou cargos | o `LOG_PERMISSAO` da empresa (últimas 200 linhas) |
+| `GET /api/perfis`, `GET /api/permissoes` | usuários ou cargos | perfis da empresa (também os desativados) com as permissões, `usuariosAtivos` e `aoAlcance` de cada um; a lista de permissões, com `soAdministradorLibera` e `possoDar` |
+| `POST /api/perfis` `{ "nome", "descricao", "permissoes" }` | cargos, confirmado | `201`. Nome repetido: `409`; permissão desconhecida: `422`; que quem pede não pode dar: `403` |
+| `PUT /api/perfis/{id}` `{ "nome", "descricao" }` | cargos, confirmado | `204`. Nome repetido: `409`; ADMINISTRADOR: `422`; de outra empresa: `404` |
+| `POST /api/perfis/{id}/desativar`, `/reativar` | cargos, confirmado | `204`. Em uso ou ADMINISTRADOR: `422`; de outra empresa: `404` |
+| `PUT /api/perfis/{id}/permissoes` `{ "permissoes" }` | cargos, confirmado | `204`: o perfil fica com exatamente essas (as que saem são desativadas). ADMINISTRADOR: `422`; permissão que quem pede não pode dar: `403` |
 | `POST /api/plataforma/empresas` | administrador da plataforma, confirmado | `201` `{ empresaId, usuarioId, enviadoPara }`: a empresa, os perfis padrão, a pessoa e o usuário do primeiro administrador, o vínculo e o convite, numa transação só. O segredo do convite vai só para o e-mail do administrador novo |
 | `GET /api/plataforma/empresas`, `POST .../{id}/inativar`, `.../reativar`, `DELETE .../{id}` | administrador da plataforma (fora o `GET`, confirmado) | todas as empresas; inativar e reativar. Excluir só empresa sem filiais, pessoas e perfis (`409` senão: se inativa) |
+
+Em "Quem", **usuários** é o cargo com `USUARIO_GERENCIAR` e **cargos**, com `PERFIL_GERENCIAR`: o ADMINISTRADOR tem
+as duas. Para os outros, cargo ou pessoa fora do alcance responde `403` em todas essas rotas.
 
 O **administrador da plataforma** (tabela `ADMIN_PLATAFORMA`) é a equipe da Kawashi. Ele **não
 enxerga** os dados de dentro das empresas: para isso precisaria de um vínculo, como qualquer um. O
@@ -791,11 +830,11 @@ As tabelas e as travas são do repositório de regras (`18_convite_de_vinculo.sq
 
 | Rota | Quem | Resposta |
 |---|---|---|
-| `POST /api/usuarios/convites-de-vinculo` `{ "email", "perfilId" }` | administrador, confirmado | `202` `{ enviadoPara }`, sempre igual: o e-mail tem conta (cria o convite e avisa), não tem (avisa o dono), já tem acesso ou convite pendente (nada muda) |
-| `GET /api/usuarios/convites-de-vinculo` | administrador | os convites da empresa: usuário, cargo, situação (`PENDENTE`, `ACEITO`, `RECUSADO`, `CANCELADO`, `VENCIDO`), quem convidou, IP, quando, quem respondeu e quando |
-| `POST /api/usuarios/convites-de-vinculo/{id}/cancelar` | administrador | `204`; só pendente desta empresa (senão `404`) |
+| `POST /api/usuarios/convites-de-vinculo` `{ "email", "perfilId" }` | quem [cuida dos usuários](#quem-cuida-dos-usuários-e-dos-cargos), confirmado | `202` `{ enviadoPara }`, sempre igual: o e-mail tem conta (cria o convite e avisa), não tem (avisa o dono), já tem acesso ou convite pendente (nada muda) |
+| `GET /api/usuarios/convites-de-vinculo` | quem cuida dos usuários | os convites da empresa: usuário, cargo, situação (`PENDENTE`, `ACEITO`, `RECUSADO`, `CANCELADO`, `VENCIDO`), quem convidou, IP, quando, quem respondeu e quando |
+| `POST /api/usuarios/convites-de-vinculo/{id}/cancelar` | quem cuida dos usuários | `204`; só pendente desta empresa (senão `404`) e para cargo ao alcance (senão `403`) |
 | `GET /api/auth/convites-de-vinculo` | o convidado | os convites pendentes para ele: empresa, cargo, quem convidou (o nome), quando, até quando |
-| `POST /api/auth/convites-de-vinculo/{id}/aceitar` | o convidado | `204`: o acesso é criado (ou reativado) com o cargo do convite, em nome de quem convidou, apontando para o convite. Depois é escolher a empresa. Convite de outra pessoa: `404`; respondido, cancelado ou vencido: `409` |
+| `POST /api/auth/convites-de-vinculo/{id}/aceitar` | o convidado | `204`: o acesso é criado (ou reativado) com o cargo do convite, em nome de quem convidou, apontando para o convite. Depois é escolher a empresa. Convite de outra pessoa: `404`; respondido, cancelado, vencido, ou de quem não pode mais dar aquele cargo: `409` |
 | `POST /api/auth/convites-de-vinculo/{id}/recusar` | o convidado | `204` |
 
 O convite vale 7 dias. Quem convidou, a empresa, o cargo, o IP e a hora não mudam depois (o banco

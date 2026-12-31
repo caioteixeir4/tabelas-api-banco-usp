@@ -35,7 +35,8 @@ import br.com.kawashi.banco.login.ServicoDeLogin.SegundoFator;
  *       {@link Tentativas};</li>
  *   <li>com o 2FA ativo, a senha certa leva ao passo do codigo, a nao ser num computador de
  *       confianca ({@link DispositivosConfiaveis});</li>
- *   <li>administrador (de empresa ou da plataforma) que entra com senha precisa do 2FA: sem ele, a
+ *   <li>administrador (de empresa ou da plataforma), ou quem recebeu dele uma liberacao de gestao de acessos,
+ *       que entra com senha precisa do 2FA: sem ele, a
  *       sessao nasce com escopo CONFIGURAR_2FA e so serve para ativa-lo. Quem entra com passkey ja
  *       tem dois fatores (o aparelho e a digital/PIN) e nao passa por isso;</li>
  *   <li>trocar ou redefinir a senha derruba as outras sessoes e esquece os computadores de
@@ -393,14 +394,14 @@ public class ServicoDeSenha {
         return new Ativacao(true, novo);
     }
 
-    /** Desliga o 2FA (com um codigo atual do app). Administrador e quem entra pelo celular nao podem. */
+    /** Desliga o 2FA (com um codigo atual do app). Quem cuida de acessos e quem entra pelo celular nao podem. */
     @Transactional
     public boolean desativar2fa(Tokens.Sessao sessao, String codigo, String ip) {
         exigirConfirmacao(sessao);
         Parametros p = parametros.atuais();
         long usuarioId = sessao.usuarioId();
         if (precisaDe2fa(usuarioId)) {
-            throw new RegraDeNegocioException("Administrador não pode desligar o app autenticador (2FA).");
+            throw new RegraDeNegocioException("Quem cuida do acesso de outras pessoas não pode desligar o app autenticador (2FA).");
         }
         Usuarios.Credenciais c = usuarios.credenciais(usuarioId);
         if (!c.totpAtivo()) {
@@ -521,10 +522,10 @@ public class ServicoDeSenha {
         return new Conta(c.senhaHash() != null, c.totpAtivo(), precisaDe2fa(usuarioId), i.nomeUsuario(), i.celular(), i.loginPorCelular());
     }
 
-    /** Administrador de alguma empresa, ou da plataforma: com senha, so entra com o 2FA. */
+    /** Quem manda no acesso dos outros (administrador, cargo com liberacao dele, ou a plataforma): com senha, so entra com o 2FA. */
     public boolean precisaDe2fa(long usuarioId) {
         return autorizacao.ehAdminPlataforma(usuarioId)
-                || autorizacao.vinculosAtivos(usuarioId).stream().anyMatch(br.com.kawashi.banco.autorizacao.Autorizacao.Vinculo::administrador);
+                || autorizacao.vinculosAtivos(usuarioId).stream().anyMatch(br.com.kawashi.banco.autorizacao.Autorizacao.Vinculo::cuidaDeAcessos);
     }
 
     /**
@@ -551,7 +552,7 @@ public class ServicoDeSenha {
         Tokens.TokenEmitido token = so2fa
                 ? tokens.emitir(usuarioId, null, "CONFIGURAR_2FA", ip, p, null, true)
                 : tokens.emitir(usuarioId, null, "COMPLETO", ip, p, autorizacao.empresaUnica(usuarioId).orElse(null), true);
-        log.registrar("LOGIN", usuarioId, detalhe + (so2fa ? "; administrador sem 2FA: sessao so para ativa-lo" : ""), ip,
+        log.registrar("LOGIN", usuarioId, detalhe + (so2fa ? "; cuida de acessos e nao tem 2FA: sessao so para ativa-lo" : ""), ip,
                 LogDeSeguranca.quem(usuarioId));
         return new Entrou(token, null, dispositivoNovo);
     }

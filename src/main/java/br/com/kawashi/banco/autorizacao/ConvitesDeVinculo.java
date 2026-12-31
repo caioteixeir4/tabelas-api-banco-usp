@@ -6,12 +6,14 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import br.com.kawashi.banco.compartilhado.erros.ConflitoException;
 import br.com.kawashi.banco.compartilhado.erros.RecursoNaoEncontradoException;
+import br.com.kawashi.banco.compartilhado.erros.RegraDoBanco;
 import br.com.kawashi.banco.email.Avisos;
 import br.com.kawashi.banco.login.SchemasDoLogin;
 import br.com.kawashi.banco.login.SessaoAtual;
@@ -131,20 +133,28 @@ public class ConvitesDeVinculo {
     /**
      * A propria pessoa aceita: o vinculo e criado (ou reativado, se ela ja teve acesso a esta empresa)
      * com o cargo do convite, em nome de quem convidou, e aponta para o convite. Depois e so escolher a
-     * empresa (/api/auth/empresa).
+     * empresa (/api/auth/empresa). Se quem convidou nao pode mais dar este cargo (saiu, perdeu a liberacao),
+     * o banco recusa e o convite nao vale (409).
      */
     public void aceitar(long usuarioId, long conviteId) {
         Object[] c = pendenteDe(usuarioId, conviteId);
         long empresaId = (Long) c[0];
         long perfilId = (Long) c[1];
         String convidadoPor = (String) c[2];
-        // O vinculo fica em nome de quem DEU o acesso; convite feito direto no banco fica em nome do proprio convidado.
-        String autor = convidadoPor.matches("USUARIO:[0-9]+") ? convidadoPor : "USUARIO:" + usuarioId;
-        int mudou = jdbc.update("UPDATE " + schemas.login("USUARIO_EMPRESA") + " SET ATIVO = TRUE, PERFIL_ID = ?, CONVITE_VINCULO_ID = ?,"
-                + " ATUALIZADO_POR = ? WHERE USUARIO_ID = ? AND EMPRESA_ID = ?", perfilId, conviteId, autor, usuarioId, empresaId);
-        if (mudou == 0) {
-            jdbc.update("INSERT INTO " + schemas.login("USUARIO_EMPRESA") + " (USUARIO_ID, EMPRESA_ID, PERFIL_ID, CONVITE_VINCULO_ID, ATUALIZADO_POR)"
-                    + " VALUES (?, ?, ?, ?, ?)", usuarioId, empresaId, perfilId, conviteId, autor);
+        // O vinculo fica em nome de quem DEU o acesso; o convite feito direto no banco (sem usuario) diz isso.
+        String autor = convidadoPor.matches("USUARIO:[0-9]+") ? convidadoPor : "SCRIPT:CONVITE_DO_BANCO";
+        try {
+            int mudou = jdbc.update("UPDATE " + schemas.login("USUARIO_EMPRESA") + " SET ATIVO = TRUE, PERFIL_ID = ?, CONVITE_VINCULO_ID = ?,"
+                    + " ATUALIZADO_POR = ? WHERE USUARIO_ID = ? AND EMPRESA_ID = ?", perfilId, conviteId, autor, usuarioId, empresaId);
+            if (mudou == 0) {
+                jdbc.update("INSERT INTO " + schemas.login("USUARIO_EMPRESA") + " (USUARIO_ID, EMPRESA_ID, PERFIL_ID, CONVITE_VINCULO_ID, ATUALIZADO_POR)"
+                        + " VALUES (?, ?, ?, ?, ?)", usuarioId, empresaId, perfilId, conviteId, autor);
+            }
+        } catch (DataAccessException ex) {
+            if (RegraDoBanco.AUTOR_SEM_PODER.contains(RegraDoBanco.codigo(ex))) {
+                throw new ConflitoException("Este convite não vale mais: quem convidou não pode mais dar este cargo. Peça um convite novo.");
+            }
+            throw ex;
         }
         responder(usuarioId, conviteId, "ACEITO");
     }

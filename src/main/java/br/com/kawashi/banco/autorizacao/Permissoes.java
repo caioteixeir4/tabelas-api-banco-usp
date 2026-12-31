@@ -26,9 +26,14 @@ public final class Permissoes {
     /** O valor inteiro, no lugar da mascara (cada consulta fica no LOG_ACESSO). */
     public static final String DOCUMENTO_REVELAR = "DOCUMENTO_REVELAR";
     public static final String CONTATO_REVELAR = "CONTATO_REVELAR";
-    /** Exclusiva do ADMINISTRADOR. */
+    /**
+     * As duas que dao poder sobre os outros. O ADMINISTRADOR tem as duas e pode libera-las, juntas ou
+     * separadas, a um cargo da empresa; so ele as da ou tira (PERMISSAO.SO_ADMIN_LIBERA). Quem as recebe so
+     * mexe no que esta ao alcance do cargo dele (ver Autorizacao.cargosAoAlcance).
+     */
+    /** Cuidar dos usuarios: criar, convidar, tirar e devolver o acesso. */
     public static final String USUARIO_GERENCIAR = "USUARIO_GERENCIAR";
-    /** Exclusiva do ADMINISTRADOR: dar cargo e editar perfis. */
+    /** Cuidar dos cargos: criar, editar, desativar e trocar o cargo de quem ja tem acesso. */
     public static final String PERFIL_GERENCIAR = "PERFIL_GERENCIAR";
 
     private Permissoes() {

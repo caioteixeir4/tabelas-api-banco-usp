@@ -11,6 +11,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import br.com.kawashi.banco.compartilhado.erros.AcessoNegadoException;
 import br.com.kawashi.banco.compartilhado.erros.ConflitoException;
 import br.com.kawashi.banco.compartilhado.erros.RecursoNaoEncontradoException;
 import br.com.kawashi.banco.compartilhado.erros.RegraDeNegocioException;
@@ -22,10 +23,13 @@ import br.com.kawashi.banco.pessoa.Pessoa;
 import br.com.kawashi.banco.pessoa.PessoaService;
 
 /**
- * Usuarios e cargos DENTRO da empresa da sessao (o administrador dela). Toda mudanca de cargo e de
- * permissao vai para o LOG_PERMISSAO pelos gatilhos do banco, com "USUARIO:&lt;id&gt;" de quem fez.
- * Regras que o banco tambem garante: pelo menos um administrador ativo; perfil da mesma empresa;
- * permissoes exclusivas so no ADMINISTRADOR, que tem todas e nao se edita.
+ * Usuarios e cargos DENTRO da empresa da sessao: o ADMINISTRADOR dela, e quem ele liberou para cuidar dos
+ * usuarios (USUARIO_GERENCIAR) ou dos cargos (PERFIL_GERENCIAR). Quem nao e ADMINISTRADOR so mexe nos cargos
+ * ao alcance do dele e em quem os tem ({@link Autorizacao#cargosAoAlcance}): nunca no proprio.
+ * Toda mudanca de cargo e de permissao vai para o LOG_PERMISSAO pelos gatilhos do banco, com
+ * "USUARIO:&lt;id&gt;" de quem fez. Regras que o banco tambem garante: o alcance acima; so o ADMINISTRADOR da ou
+ * tira as liberacoes; pelo menos um administrador ativo; perfil da mesma empresa; o ADMINISTRADOR tem todas
+ * as permissoes e nao se edita.
  */
 @Service
 @Transactional
@@ -58,19 +62,25 @@ public class ServicoDeUsuarios {
 
     // ---- usuarios ------------------------------------------------------------------------------
 
+    /** Quem cuida dos acessos ve o nome de todos os usuarios; o cargo do cadastro, so com PESSOA_FUNCAO_LER, como nas pessoas. */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> listar() {
         long empresa = empresa();
+        boolean veCargo = autorizacao.pode(Permissoes.PESSOA_FUNCAO_LER);
+        Set<Long> aoAlcance = autorizacao.cargosAoAlcance();
         return jdbc.query("SELECT v.USUARIO_ID, v.NOME, v.CARGO, v.PERFIL, v.ATIVO, v.PASSKEYS_ATIVAS, v.ULTIMO_LOGIN_EM,"
-                + " CASE WHEN u.SENHA_HASH IS NULL THEN 0 ELSE 1 END, CASE WHEN u.TOTP_ATIVADO_EM IS NULL THEN 0 ELSE 1 END, u.PESSOA_ID FROM "
-                + schemas.login("V_USUARIO_ACESSOS") + " v JOIN " + schemas.login("USUARIO") + " u ON u.ID = v.USUARIO_ID"
+                + " CASE WHEN u.SENHA_HASH IS NULL THEN 0 ELSE 1 END, CASE WHEN u.TOTP_ATIVADO_EM IS NULL THEN 0 ELSE 1 END, u.PESSOA_ID, ue.PERFIL_ID FROM "
+                + schemas.login("V_USUARIO_ACESSOS") + " v JOIN " + schemas.login("USUARIO") + " u ON u.ID = v.USUARIO_ID JOIN "
+                + schemas.login("USUARIO_EMPRESA") + " ue ON ue.USUARIO_ID = v.USUARIO_ID AND ue.EMPRESA_ID = v.EMPRESA_ID"
                 + " WHERE v.EMPRESA_ID = ? ORDER BY v.NOME, v.USUARIO_ID", (r, n) -> {
                     Map<String, Object> u = new LinkedHashMap<>();
                     u.put("usuarioId", r.getLong(1));
                     u.put("pessoaId", r.getLong(10));
                     u.put("nome", r.getString(2));
-                    u.put("cargo", r.getString(3));
+                    u.put("cargo", veCargo ? r.getString(3) : null);
+                    u.put("ocultos", veCargo ? List.of() : List.of("cargo"));
                     u.put("perfil", r.getString(4));
+                    u.put("aoAlcance", aoAlcance.contains(r.getLong(11)));  // quem pergunta pode mexer nesta pessoa?
                     u.put("ativo", r.getBoolean(5));
                     u.put("passkeysAtivas", r.getInt(6));
                     u.put("ultimoLoginEm", r.getTimestamp(7) == null ? null : r.getTimestamp(7).toLocalDateTime().atOffset(ZoneOffset.UTC));
@@ -81,14 +91,13 @@ public class ServicoDeUsuarios {
     }
 
     /**
-     * Cria o usuario de uma pessoa DESTA empresa, ja com o cargo, e manda o convite para o e-mail
+     * Cria o usuario de uma pessoa DESTA empresa, ja com o cargo (ao alcance de quem cria), e manda o convite para o e-mail
      * dele. A resposta e SEMPRE a mesma ("enviado para j***@dominio"), exista ou nao conta com esse
      * e-mail: se ja existe (em qualquer empresa), nenhum usuario e criado: vira um convite de
      * vinculo (ConvitesDeVinculo), que o dono do e-mail aceita ou recusa. Assim o administrador nao descobre quem usa o sistema em outras empresas.
      */
     public Enviado criar(long pessoaId, String email, long perfilId) {
         long empresa = empresa();
-        autorizacao.exigir(Permissoes.PERFIL_GERENCIAR);  // criar o usuario ja da o cargo
         Pessoa pessoa = pessoas.buscar(pessoaId);  // de outra empresa: 404
         if (!pessoa.isAtiva()) {
             throw new RegraDeNegocioException("A pessoa " + pessoaId + " está inativa.");
@@ -98,6 +107,7 @@ public class ServicoDeUsuarios {
             throw new ConflitoException("A pessoa " + pessoaId + " já tem usuário.");
         }
         exigirPerfilDaEmpresa(perfilId, empresa, true);
+        exigirCargoAoAlcance(perfilId);
         String quem = SessaoAtual.quemNoLog();
         String ip = SessaoAtual.ipDoPedido();
         java.util.Optional<Long> dono = usuarios.porEmail(email);
@@ -110,10 +120,12 @@ public class ServicoDeUsuarios {
         return new Enviado(avisos.convite(criado.usuarioId(), criado.convite(), "CADASTRO", ip));
     }
 
-    /** Troca o cargo. O banco recusa (422) se a empresa ficar sem administrador ativo. */
+    /** Troca o cargo: o de antes e o novo ao alcance de quem troca. O banco recusa (422) se faltar administrador. */
     public void trocarPerfil(long usuarioId, long perfilId) {
         long empresa = empresa();
         exigirPerfilDaEmpresa(perfilId, empresa, true);
+        exigirPessoaAoAlcance(usuarioId, empresa);
+        exigirCargoAoAlcance(perfilId);
         int mudou = jdbc.update("UPDATE " + schemas.login("USUARIO_EMPRESA") + " SET PERFIL_ID = ?, ATUALIZADO_POR = ?"
                 + " WHERE USUARIO_ID = ? AND EMPRESA_ID = ?", perfilId, SessaoAtual.quemNoLog(), usuarioId, empresa);
         if (mudou == 0) {
@@ -124,11 +136,13 @@ public class ServicoDeUsuarios {
     /** Tira o acesso a esta empresa (as sessoes dele nela caem na hora). Nada e apagado. */
     public void desativar(long usuarioId) {
         long empresa = empresa();
+        exigirPessoaAoAlcance(usuarioId, empresa);
         mudarSituacao(usuarioId, empresa, false);
         tokens.revogarDaEmpresa(usuarioId, empresa, "VINCULO_DESATIVADO");
     }
 
     public void reativar(long usuarioId) {
+        exigirPessoaAoAlcance(usuarioId, empresa());
         mudarSituacao(usuarioId, empresa(), true);
     }
 
@@ -140,7 +154,8 @@ public class ServicoDeUsuarios {
      *   <li>a pessoa do usuario e desta empresa, com vinculo ATIVO nela;</li>
      *   <li>nenhum vinculo (ativo ou nao) com outra empresa: senao o administrador daqui entraria
      *       como ele na outra;</li>
-     *   <li>nao e administrador da plataforma.</li>
+     *   <li>nao e administrador da plataforma;</li>
+     *   <li>o cargo dela esta ao alcance de quem pede.</li>
      * </ul>
      * Fora disso, so a equipe da plataforma (criar-usuario.ps1) resolve. Os convites pendentes do
      * usuario deixam de valer ({@code Convites.criar}). O segredo vai para o e-mail da conta; quem pediu
@@ -154,6 +169,7 @@ public class ServicoDeUsuarios {
         if (daEmpresa == null || daEmpresa == 0) {
             throw new RecursoNaoEncontradoException("Usuário", usuarioId);
         }
+        exigirPessoaAoAlcance(usuarioId, empresa);
         Long foraDaqui = jdbc.queryForObject("SELECT (SELECT COUNT(*) FROM " + schemas.login("USUARIO_EMPRESA")
                 + " WHERE USUARIO_ID = ? AND EMPRESA_ID <> ?) + (SELECT COUNT(*) FROM " + schemas.login("ADMIN_PLATAFORMA")
                 + " WHERE USUARIO_ID = ?) FROM DUAL", Long.class, usuarioId, empresa, usuarioId);
@@ -171,8 +187,8 @@ public class ServicoDeUsuarios {
      */
     public Enviado convidarParaEmpresa(String email, long perfilId) {
         long empresa = empresa();
-        autorizacao.exigir(Permissoes.PERFIL_GERENCIAR);  // o convite ja da o cargo
         exigirPerfilDaEmpresa(perfilId, empresa, true);
+        exigirCargoAoAlcance(perfilId);  // o convite ja da o cargo
         return new Enviado(convitesDeVinculo.convidar(empresa, email, perfilId));
     }
 
@@ -182,7 +198,10 @@ public class ServicoDeUsuarios {
     }
 
     public void cancelarConvite(long conviteId) {
-        convitesDeVinculo.cancelar(empresa(), conviteId);
+        long empresa = empresa();
+        jdbc.queryForList("SELECT PERFIL_ID FROM " + schemas.login("CONVITE_VINCULO") + " WHERE ID = ? AND EMPRESA_ID = ?", Long.class,
+                conviteId, empresa).forEach(this::exigirCargoAoAlcance);
+        convitesDeVinculo.cancelar(empresa, conviteId);
     }
 
     /** O LOG_PERMISSAO desta empresa: quem mudou o cargo de quem, quando, de qual para qual. */
@@ -209,6 +228,7 @@ public class ServicoDeUsuarios {
     public List<Map<String, Object>> perfis() {
         long empresa = empresa();
         List<String> todas = codigosDePermissao();
+        Set<Long> aoAlcance = autorizacao.cargosAoAlcance();
         return jdbc.query("SELECT p.ID, p.NOME, p.DESCRICAO, p.FIXO, p.ATIVO, (SELECT COUNT(*) FROM " + schemas.login("USUARIO_EMPRESA")
                 + " ue WHERE ue.PERFIL_ID = p.ID AND ue.ATIVO) FROM " + schemas.login("PERFIL") + " p WHERE p.EMPRESA_ID = ?"
                 + " ORDER BY p.FIXO DESC, p.NOME", (r, n) -> {
@@ -221,18 +241,23 @@ public class ServicoDeUsuarios {
                     p.put("fixo", fixo);
                     p.put("ativo", r.getBoolean(5));
                     p.put("usuariosAtivos", r.getLong(6));
+                    p.put("aoAlcance", aoAlcance.contains(id));  // quem pergunta pode dar, tirar e editar este cargo?
                     p.put("permissoes", fixo ? todas : permissoesDoPerfil(id));
                     return p;
                 }, empresa);
     }
 
+    /** A lista de permissoes; {@code possoDar}: quem pergunta pode po-la num cargo. */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> permissoes() {
-        return jdbc.query("SELECT CODIGO, DESCRICAO, EXCLUSIVA_ADMIN FROM " + schemas.login("PERMISSAO") + " ORDER BY CODIGO", (r, n) -> {
+        boolean administrador = autorizacao.ehAdministrador();
+        Set<String> minhas = autorizacao.permissoesDoPedido();
+        return jdbc.query("SELECT CODIGO, DESCRICAO, SO_ADMIN_LIBERA FROM " + schemas.login("PERMISSAO") + " ORDER BY CODIGO", (r, n) -> {
             Map<String, Object> p = new LinkedHashMap<>();
             p.put("codigo", r.getString(1));
             p.put("descricao", r.getString(2));
-            p.put("exclusivaDoAdministrador", r.getBoolean(3));
+            p.put("soAdministradorLibera", r.getBoolean(3));
+            p.put("possoDar", administrador || !r.getBoolean(3) && minhas.contains(r.getString(1)));
             return p;
         });
     }
@@ -252,6 +277,7 @@ public class ServicoDeUsuarios {
         if (fixo) {
             throw new RegraDeNegocioException("O ADMINISTRADOR tem todas as permissões e não se edita.");
         }
+        exigirCargoAoAlcance(perfilId);
         Set<String> pedidas = validarPermissoes(permissoes);
         String quem = SessaoAtual.quemNoLog();
         for (String codigo : codigosDePermissao()) {
@@ -320,6 +346,29 @@ public class ServicoDeUsuarios {
         if (exigirPerfilDaEmpresa(perfilId, empresa, false)) {
             throw new RegraDeNegocioException("O ADMINISTRADOR é fixo: não muda de nome nem é desativado.");
         }
+        exigirCargoAoAlcance(perfilId);
+    }
+
+    /** 403 se o cargo pode mais do que o de quem pede (ou tem uma liberacao): so o ADMINISTRADOR mexe nele. */
+    private void exigirCargoAoAlcance(long perfilId) {
+        if (!autorizacao.cargosAoAlcance().contains(perfilId)) {
+            throw new AcessoNegadoException("Sem permissão",
+                    "Este cargo pode mais do que o seu, ou cuida de acessos: só o ADMINISTRADOR da empresa mexe nele.");
+        }
+    }
+
+    /** O mesmo, pelo cargo que a pessoa tem hoje. Ninguem alem do ADMINISTRADOR mexe no proprio acesso. */
+    private void exigirPessoaAoAlcance(long usuarioId, long empresa) {
+        List<Long> perfil = jdbc.queryForList("SELECT PERFIL_ID FROM " + schemas.login("USUARIO_EMPRESA") + " WHERE USUARIO_ID = ? AND EMPRESA_ID = ?",
+                Long.class, usuarioId, empresa);
+        if (perfil.isEmpty()) {
+            throw new RecursoNaoEncontradoException("Usuário", usuarioId);
+        }
+        boolean euMesmo = SessaoAtual.doPedido().map(Tokens.Sessao::usuarioId).filter(id -> id == usuarioId).isPresent();
+        if (euMesmo && !autorizacao.ehAdministrador()) {
+            throw new AcessoNegadoException("Sem permissão", "Ninguém muda o próprio cargo nem o próprio acesso: peça ao ADMINISTRADOR da empresa.");
+        }
+        exigirCargoAoAlcance(perfil.get(0));
     }
 
     private static long empresa() {
@@ -356,19 +405,20 @@ public class ServicoDeUsuarios {
                 + " pm ON pm.ID = pp.PERMISSAO_ID WHERE pp.PERFIL_ID = ? AND pp.ATIVO ORDER BY pm.CODIGO", String.class, perfilId);
     }
 
-    /** Codigos que existem e nao sao exclusivos do ADMINISTRADOR (422 senao). */
+    /** Codigos que existem (422) e que quem pede pode dar: o ADMINISTRADOR, todos; os outros, so os que tem (403). */
     private Set<String> validarPermissoes(List<String> permissoes) {
-        Map<String, Boolean> existentes = new LinkedHashMap<>();
-        jdbc.query("SELECT CODIGO, EXCLUSIVA_ADMIN FROM " + schemas.login("PERMISSAO"),
-                (org.springframework.jdbc.core.RowCallbackHandler) r -> existentes.put(r.getString(1), r.getBoolean(2)));
+        Map<String, Map<String, Object>> existentes = new LinkedHashMap<>();
+        permissoes().forEach(p -> existentes.put((String) p.get("codigo"), p));
         Set<String> pedidas = new LinkedHashSet<>();
         for (String c : permissoes == null ? List.<String>of() : permissoes) {
             String codigo = c == null ? "" : c.strip();
             if (!existentes.containsKey(codigo)) {
                 throw new RegraDeNegocioException("Permissão desconhecida: " + codigo + ".");
             }
-            if (existentes.get(codigo)) {
-                throw new RegraDeNegocioException("A permissão " + codigo + " é exclusiva do ADMINISTRADOR.");
+            if (!(Boolean) existentes.get(codigo).get("possoDar")) {
+                throw new AcessoNegadoException("Sem permissão", (Boolean) existentes.get(codigo).get("soAdministradorLibera")
+                        ? "Só o ADMINISTRADOR da empresa dá ou tira a permissão " + codigo + "."
+                        : "Você não pode dar a permissão " + codigo + ": o seu cargo não a tem.");
             }
             pedidas.add(codigo);
         }

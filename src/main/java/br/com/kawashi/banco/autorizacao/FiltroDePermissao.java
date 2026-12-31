@@ -23,8 +23,8 @@ import jakarta.servlet.http.HttpServletResponse;
  * no {@code AutenticacaoFilter}.
  *
  * <p>Antes da regra, o aceite dos termos vigentes ({@link Termos}): com pendencia, 403 "Aceite os
- * termos" em qualquer rota de negocio. Depois, o 2FA de quem virou administrador com a sessao de
- * senha ja aberta ({@link ServicoDeSenha#faltaO2fa}): 403 "Ative o 2FA".
+ * termos" em qualquer rota de negocio. Depois, o 2FA de quem virou administrador (ou recebeu uma
+ * liberacao dele) com a sessao de senha ja aberta ({@link ServicoDeSenha#faltaO2fa}): 403 "Ative o 2FA".
  *
  * <p>Rota de /api SEM a marca {@code @Exige} e recusada (403) e o erro vai para o log: a regra
  * esquecida fecha a rota, nunca abre.
@@ -66,8 +66,8 @@ public class FiltroDePermissao implements HandlerInterceptor, WebMvcConfigurer {
             throw new AcessoNegadoException("Aceite os termos", "Aceite os termos de uso e a política de privacidade vigentes (/api/auth/termos).");
         }
         if (senhas.faltaO2fa(sessao)) {
-            // Virou administrador com a sessao de senha ja aberta: sem o 2FA, nao usa o poder.
-            throw new AcessoNegadoException("Ative o 2FA", "Administrador precisa do segundo fator: ative o app autenticador para continuar.");
+            // Virou administrador, ou o cargo ganhou uma liberacao, com a sessao de senha ja aberta: sem o 2FA, nao usa o poder.
+            throw new AcessoNegadoException("Ative o 2FA", "Quem cuida do acesso de outras pessoas precisa do segundo fator: ative o app autenticador para continuar.");
         }
         if (regra.adminPlataforma()) {
             if (!autorizacao.ehAdminPlataforma(sessao.usuarioId())) {

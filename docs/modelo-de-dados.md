@@ -116,8 +116,9 @@ tabela pode tudo nela, e o dono aqui é um schema em que ninguém loga.
 
 - **`PERMISSAO`**: cada ação que a API protege, por código (`PESSOA_LER`, `PESSOA_GERENCIAR`,
   `PESSOA_DOCUMENTO_LER`, `TIPO_CLIENTE`...; são 18, com uma por dado das pessoas e uma por tipo). Lista
-  fixa: a API só lê. `EXCLUSIVA_ADMIN` marca
-  as que só o ADMINISTRADOR pode ter (dar cargo e gerenciar usuários).
+  fixa: a API só lê. `SO_ADMIN_LIBERA` marca
+  as duas que dão poder sobre os outros (cuidar dos usuários e cuidar dos cargos): o ADMINISTRADOR pode pô-las
+  em outro cargo, e só ele as dá ou tira.
 - **`PERFIL`**: os cargos **de cada empresa**. Toda empresa nasce com ADMINISTRADOR, OPERADOR e
   CONSULTA, e o administrador pode criar outros. O ADMINISTRADOR é `FIXO`: tem todas as permissões
   sem precisar de linhas, e o banco recusa renomeá-lo, desativá-lo ou dar e tirar permissão dele.
@@ -132,7 +133,8 @@ tabela pode tudo nela, e o dono aqui é um schema em que ninguém loga.
 - **`CONVITE_VINCULO`** (24/11/2026): o administrador de uma empresa convida quem já tem conta em outra;
   nada muda até a própria pessoa aceitar. Guarda, sem poder mudar depois, quem convidou, quando (hora do
   banco), de qual IP, para qual empresa e cargo, e a resposta (quem, quando, de qual IP). O convite e a
-  resposta vão sozinhos para o `LOG_PERMISSAO` e o `LOG_SEGURANCA`.- **`ADMIN_PLATAFORMA`**: a equipe da Kawashi, que cria empresas novas e o primeiro administrador de
+  resposta vão sozinhos para o `LOG_PERMISSAO` e o `LOG_SEGURANCA`.
+- **`ADMIN_PLATAFORMA`**: a equipe da Kawashi, que cria empresas novas e o primeiro administrador de
   cada uma. Só se concede pelo banco (script do engenheiro), e não dá acesso aos dados das empresas.
 - **`LOG_PERMISSAO`** (schema de log): quem mudou o cargo de quem, quando, de qual perfil para qual,
   e cada permissão posta ou tirada. Gravado por gatilho do banco, encadeado por hash.
@@ -147,7 +149,9 @@ O que o **banco** garante, mesmo para quem contorna a API (provado no teste caix
 |---|---|
 | Toda empresa tem pelo menos um administrador ativo | gatilho composto em `USUARIO_EMPRESA`: depois de cada alteração, trava o perfil ADMINISTRADOR da empresa e conta; zero recusa (`ORA-20103`). A trava faz dois administradores que se rebaixam ao mesmo tempo passarem um de cada vez |
 | O perfil do vínculo é da mesma empresa | chave estrangeira composta para `UK_PERFIL_ID_EMPRESA` |
-| Só o ADMINISTRADOR dá cargo | `EXCLUSIVA_ADMIN` + gatilho de `PERFIL_PERMISSAO` (`ORA-20108`) |
+| Só o ADMINISTRADOR dá ou tira as liberações de gestão de acessos | `SO_ADMIN_LIBERA` + `CONFERIR_AUTOR` no gatilho de `PERFIL_PERMISSAO` (`ORA-20108`) |
+| O autor que a API informa pode mesmo fazer a mudança | os gatilhos `_AUTOR_TRG` de `PERFIL`, `PERFIL_PERMISSAO` e `USUARIO_EMPRESA`, e o do convite, chamam `CONFERIR_AUTOR`: sem acesso à empresa ou sem a liberação, `ORA-20117` |
+| Quem recebeu a liberação não aumenta o próprio poder | a mesma procedure: cargo fixo, com liberação ou que pode algo que o do autor não pode é recusado (`ORA-20118`), e o próprio cargo entra nessa conta |
 | Cargo em uso não é desativado, e desativado ninguém recebe | gatilhos `PERFIL_EM_USO_TRG` (`ORA-20102`) e de `USUARIO_EMPRESA` (`ORA-20110`), que travam a mesma linha do `PERFIL`: valem também com os dois ao mesmo tempo |
 | O ADMINISTRADOR não se edita | gatilhos de `PERFIL` e `PERFIL_PERMISSAO` (`ORA-20101`, `ORA-20107`); no máximo um fixo por empresa (índice único) |
 | Quem fez cada mudança fica registrado | a API é obrigada a informar `USUARIO:<id>` ou `SCRIPT:<nome>` (`ORA-20104` senão); direto no banco, vale a conta de quem está conectado |
@@ -171,7 +175,7 @@ Tudo aqui tem data de validade obrigatória. Quem apaga o vencido é um job do b
 - **`TOKEN`**: a sessão. Tem duas validades: `EXPIRA_EM`, que se renova enquanto há uso, e
   `EXPIRA_ABSOLUTO_EM`, um teto que a renovação não ultrapassa e que a troca de empresa herda. `PASSKEY_ID` diz com qual passkey
   entrou (remover a passkey derruba as sessões dela). `ESCOPO` é `COMPLETO`, `CADASTRAR_PASSKEY`
-  (entrou com código de recuperação) ou `CONFIGURAR_2FA` (administrador que entrou com senha e ainda
+  (entrou com código de recuperação) ou `CONFIGURAR_2FA` (quem cuida do acesso dos outros, entrou com senha e ainda
   não tem 2FA: só consegue ativá-lo). `REVOGADO_EM` e `MOTIVO_REVOGACAO` marcam o fim. `VERIFICADO_EM`
   é a última vez que a pessoa se confirmou na sessão (passkey, ou senha e código): operação sensível
   exige que seja recente (`CONFIRMACAO_MINUTOS`). Apagado 7 dias depois do teto.
@@ -320,12 +324,12 @@ mostra que ela precisa (2FA, bloqueio por conta, hash lento). As colunas e a tab
 | Regras da senha | 10+ caracteres (`SENHA_MIN_CARACTERES`), até 200, fora das mais comuns, mais de 2 caracteres diferentes, sem o e-mail nem pedaços do nome | Barra as senhas que um atacante tenta primeiro. |
 | Recusa | sempre a mesma; conta inexistente também gasta um Argon2 | Nem a mensagem nem o tempo da resposta dizem se a conta existe. |
 | Bloqueio por conta | 5 erros (de senha ou do código) em 15 min param a senha da conta (`CONTA_MAX_FALHAS`, `CONTA_BLOQUEIO_MINUTOS`) | Contra quem testa senhas de muitos IPs. As recusas pelo próprio bloqueio não contam (senão ele nunca acabaria), só contam as falhas depois da última troca de senha, e a passkey continua entrando: o atacante não tranca a vítima do lado de fora. O dono recebe aviso por e-mail. |
-| 2FA | app autenticador (TOTP, RFC 6238), opcional, recomendado no site; **obrigatório para administrador** que entra com senha | Administrador sem 2FA recebe uma sessão `CONFIGURAR_2FA`, que só ativa o 2FA. A passkey já é dois fatores, então quem entra com ela não é obrigado. |
+| 2FA | app autenticador (TOTP, RFC 6238), opcional, recomendado no site; **obrigatório para quem cuida de acessos** (administrador, ou cargo com liberação dele) e entra com senha | Sem 2FA, ele recebe uma sessão `CONFIGURAR_2FA`, que só ativa o 2FA. A passkey já é dois fatores, então quem entra com ela não é obrigado. |
 | Segredo do 2FA | 20 bytes aleatórios, cifrado pela API (AES-GCM) como os dados pessoais | Quem lê a tabela não gera códigos. O QR code é gerado na API (ZXing) e desenhado pelo site em SVG: o segredo não passa por serviço de imagem de fora. |
 | Código repetido | `TOTP_ULTIMO_PASSO`, gravado com `UPDATE` condicional | O mesmo código nunca vale duas vezes, nem com dois pedidos ao mesmo tempo. O relógio é o do banco. |
 | Computador de confiança | `DISPOSITIVO_CONFIAVEL`, 30 dias, só o SHA-256 do segredo `kwd_`; o segredo num cookie `HttpOnly` do BFF | Para não pedir o código a cada login no computador de sempre. Dispensa só o código, só para a mesma conta e só na mesma rede em que foi marcado (`/16` no IPv4, `/48` no IPv6): um cookie roubado e usado de outro lugar volta a pedir o código. Cai tudo ao trocar a senha, desligar o 2FA ou "sair de todos os aparelhos". |
 | Esqueci minha senha | convite `REDEFINIR_SENHA` (60 min, no máximo um por minuto), só para conta que já tem senha; com 2FA, pede o código | Numa conta só com passkey, o e-mail viraria um jeito de contornar a passkey. Redefinir derruba todas as sessões e os computadores de confiança. O link não cadastra passkey nem aceita convite. |
-| Perdeu o app autenticador | desliga o 2FA com um código de recuperação (`POST /api/auth/2fa/perdi`) | Sem isso, quem não tem passkey ficava trancado para fora. O código de recuperação já permitia cadastrar uma passkey, que entra sem o app: não é uma porta nova. O administrador tem de ativar o 2FA de novo ao entrar. |
+| Perdeu o app autenticador | desliga o 2FA com um código de recuperação (`POST /api/auth/2fa/perdi`) | Sem isso, quem não tem passkey ficava trancado para fora. O código de recuperação já permitia cadastrar uma passkey, que entra sem o app: não é uma porta nova. Quem cuida de acessos tem de ativar o 2FA de novo ao entrar. |
 | Trocar a senha | pede a atual (ou confirmação recente, para quem só tinha passkey) | Uma sessão roubada não troca a senha. As outras sessões caem e o dono é avisado. |
 
 **O que o banco garante** (passo 20, provado no teste caixa-preta `Test-LoginPorSenha.ps1`): o formato
@@ -344,7 +348,7 @@ não apaga computador de confiança.
 | Senha difícil de quebrar | `USUARIO.SENHA_HASH` | Argon2id com os parâmetros mínimos da OWASP e sal aleatório; o banco só aceita esse formato. |
 | Imune a phishing (passkey) | (WebAuthn: `rpId` e origem) | O aparelho só assina para o domínio verdadeiro; a API confere a origem. |
 | Dois fatores na passkey | (WebAuthn: `userVerification`) | O aparelho (ter) e a digital, o rosto ou o PIN (ser/saber). Resposta sem a verificação da pessoa é recusada. |
-| Segundo fator da senha | `USUARIO.TOTP_SEGREDO_CIFRADO`, `TOTP_ATIVADO_EM`, `TOTP_ULTIMO_PASSO` | App autenticador, opcional; obrigatório para administrador (sessão `CONFIGURAR_2FA` até ativar). O mesmo código não vale duas vezes. |
+| Segundo fator da senha | `USUARIO.TOTP_SEGREDO_CIFRADO`, `TOTP_ATIVADO_EM`, `TOTP_ULTIMO_PASSO` | App autenticador, opcional; obrigatório para quem cuida de acessos (sessão `CONFIGURAR_2FA` até ativar). O mesmo código não vale duas vezes. |
 | Computador de confiança | `DISPOSITIVO_CONFIAVEL` | Só o hash do segredo; 30 dias; dispensa só o código, da mesma conta; revogável, e não volta depois de revogado. |
 | Bloqueio da senha da conta | `TENTATIVA_LOGIN` | 5 erros de senha ou código em 15 minutos; a passkey continua entrando. |
 | Reapresentação impossível | `DESAFIO` | Uso único, 5 minutos. |
@@ -357,7 +361,7 @@ não apaga computador de confiança.
 | Token fora do navegador | (BFF) | O navegador tem só o cookie de sessão `HttpOnly`. |
 | Quem pode o quê | `PERFIL`, `PERMISSAO`, `PERFIL_PERMISSAO` | Toda rota tem uma regra (`@Exige`); rota sem regra é recusada. |
 | Multiempresa | `USUARIO_EMPRESA`, `TOKEN.EMPRESA_ID` | A sessão vive numa empresa; registro de outra empresa responde 404. |
-| Só o administrador dá cargo | `PERMISSAO.EXCLUSIVA_ADMIN`, `PERFIL.FIXO` | O banco recusa a permissão exclusiva em outro perfil. |
+| Só o administrador libera a gestão de acessos | `PERMISSAO.SO_ADMIN_LIBERA`, `PERFIL.FIXO` | O banco recusa a liberação dada ou tirada por outro, e quem a recebe não mexe em cargo que pode mais do que o dele. |
 | Empresa sempre com administrador | gatilho de `USUARIO_EMPRESA` | O banco recusa deixar a empresa sem administrador ativo. |
 | Rastro das trocas de cargo | `LOG_PERMISSAO` | Gatilho grava quem, quando, de quê para quê; encadeado por hash. |
 | Rastro de mudanças de segurança | `LOG_SEGURANCA` | Login, passkeys, senha, 2FA, identificadores, computadores de confiança, códigos, convites, bloqueios e parâmetros. Encadeado por hash. |

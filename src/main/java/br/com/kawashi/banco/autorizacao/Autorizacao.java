@@ -46,7 +46,8 @@ public class Autorizacao {
             "OPERADOR", juntar(LEITURA, Permissoes.FILIAL_GERENCIAR, Permissoes.PESSOA_GERENCIAR),
             "CONSULTA", LEITURA);
 
-    public record Vinculo(long empresaId, String razaoSocial, String perfil, boolean administrador) {
+    /** {@code cuidaDeAcessos}: e ADMINISTRADOR, ou o cargo tem alguma das permissoes que so ele libera. */
+    public record Vinculo(long empresaId, String razaoSocial, String perfil, boolean administrador, boolean cuidaDeAcessos) {
     }
 
     private final JdbcTemplate jdbc;
@@ -109,6 +110,37 @@ public class Autorizacao {
         return permissoes;
     }
 
+    /** O usuario do pedido e ADMINISTRADOR (o perfil fixo) da empresa da sessao? Ter as duas liberacoes nao basta. */
+    public boolean ehAdministrador() {
+        Tokens.Sessao s = SessaoAtual.doPedido().filter(x -> x.empresaId() != null).orElse(null);
+        return s != null && jdbc.queryForObject("SELECT COUNT(*) FROM " + schemas.login("USUARIO_EMPRESA") + " ue JOIN "
+                + schemas.login("PERFIL") + " pf ON pf.ID = ue.PERFIL_ID WHERE ue.USUARIO_ID = ? AND ue.EMPRESA_ID = ? AND ue.ATIVO AND pf.FIXO",
+                Long.class, s.usuarioId(), s.empresaId()) > 0;
+    }
+
+    /**
+     * Os cargos da empresa da sessao em que o usuario do pedido pode mexer (editar, dar e tirar de
+     * alguem). O ADMINISTRADOR: todos. Os outros: os que nao tem liberacao nenhuma e so tem permissoes
+     * que o cargo dele tambem tem. O proprio cargo nunca entra, porque ele tem a liberacao: por isso
+     * ninguem aumenta o proprio poder nem mexe em quem tem tanto quanto ele. O banco confere a mesma
+     * regra (CONFERIR_AUTOR, 14_autorizacao.sql).
+     */
+    public Set<Long> cargosAoAlcance() {
+        Tokens.Sessao s = SessaoAtual.doPedido().filter(x -> x.empresaId() != null).orElse(null);
+        if (s == null) {
+            return Set.of();
+        }
+        if (ehAdministrador()) {
+            return Set.copyOf(jdbc.queryForList("SELECT ID FROM " + schemas.login("PERFIL") + " WHERE EMPRESA_ID = ?", Long.class, s.empresaId()));
+        }
+        return Set.copyOf(jdbc.queryForList("SELECT pf.ID FROM " + schemas.login("PERFIL") + " pf WHERE pf.EMPRESA_ID = ? AND NOT pf.FIXO"
+                + " AND NOT EXISTS (SELECT 1 FROM " + schemas.login("PERFIL_PERMISSAO") + " pp JOIN " + schemas.login("PERMISSAO")
+                + " pm ON pm.ID = pp.PERMISSAO_ID WHERE pp.PERFIL_ID = pf.ID AND pp.ATIVO AND (pm.SO_ADMIN_LIBERA OR NOT EXISTS (SELECT 1 FROM "
+                + schemas.login("USUARIO_EMPRESA") + " ue JOIN " + schemas.login("PERFIL_PERMISSAO") + " meu ON meu.PERFIL_ID = ue.PERFIL_ID"
+                + " WHERE ue.USUARIO_ID = ? AND ue.EMPRESA_ID = pf.EMPRESA_ID AND ue.ATIVO AND meu.ATIVO AND meu.PERMISSAO_ID = pp.PERMISSAO_ID)))",
+                Long.class, s.empresaId(), s.usuarioId()));
+    }
+
     /** O que o usuario pode fazer na empresa (vazio sem vinculo ativo). */
     public Set<String> permissoes(long usuarioId, long empresaId) {
         List<Boolean> fixo = jdbc.query("SELECT pf.FIXO FROM " + schemas.login("USUARIO_EMPRESA") + " ue JOIN "
@@ -137,11 +169,13 @@ public class Autorizacao {
 
     /** As empresas em que o usuario entra hoje (vinculo ativo e empresa ativa). */
     public List<Vinculo> vinculosAtivos(long usuarioId) {
-        return jdbc.query("SELECT ue.EMPRESA_ID, e.RAZAO_SOCIAL, pf.NOME, pf.FIXO FROM " + schemas.login("USUARIO_EMPRESA") + " ue"
+        return jdbc.query("SELECT ue.EMPRESA_ID, e.RAZAO_SOCIAL, pf.NOME, pf.FIXO, CASE WHEN pf.FIXO OR EXISTS (SELECT 1 FROM "
+                + schemas.login("PERFIL_PERMISSAO") + " pp JOIN " + schemas.login("PERMISSAO") + " pm ON pm.ID = pp.PERMISSAO_ID"
+                + " WHERE pp.PERFIL_ID = pf.ID AND pp.ATIVO AND pm.SO_ADMIN_LIBERA) THEN 1 ELSE 0 END FROM " + schemas.login("USUARIO_EMPRESA") + " ue"
                 + " JOIN " + schemas.login("PERFIL") + " pf ON pf.ID = ue.PERFIL_ID"
                 + " JOIN EMPRESA e ON e.ID = ue.EMPRESA_ID"
                 + " WHERE ue.USUARIO_ID = ? AND ue.ATIVO AND e.ATIVA ORDER BY e.RAZAO_SOCIAL, e.ID",
-                (r, n) -> new Vinculo(r.getLong(1), r.getString(2), r.getString(3), r.getBoolean(4)), usuarioId);
+                (r, n) -> new Vinculo(r.getLong(1), r.getString(2), r.getString(3), r.getBoolean(4), r.getInt(5) == 1), usuarioId);
     }
 
     /** A empresa, se o usuario entra em exatamente uma (para a sessao ja nascer nela). */
@@ -156,7 +190,7 @@ public class Autorizacao {
      */
     public long criarPerfisPadrao(long empresaId, String quem) {
         jdbc.update("INSERT INTO " + schemas.login("PERFIL") + " (EMPRESA_ID, NOME, DESCRICAO, FIXO, ATUALIZADO_POR)"
-                + " VALUES (?, 'ADMINISTRADOR', 'Tem todas as permissões e é o único que dá cargo', TRUE, ?)", empresaId, quem);
+                + " VALUES (?, 'ADMINISTRADOR', 'Tem todas as permissões e é o único que libera a gestão de acessos', TRUE, ?)", empresaId, quem);
         criarPerfil(empresaId, "OPERADOR", "Cadastra e altera filiais e pessoas", PERFIS_PADRAO.get("OPERADOR"), quem);
         criarPerfil(empresaId, "CONSULTA", "Só consulta", PERFIS_PADRAO.get("CONSULTA"), quem);
         return perfilPorNome(empresaId, "ADMINISTRADOR").orElseThrow();

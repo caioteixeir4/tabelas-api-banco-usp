@@ -306,7 +306,7 @@ proxy) e chamam os endpoints por MockMvc. Cada teste roda numa transação que �
 então não sobra dado no banco e os testes não interferem entre si. Os documentos usados são
 CNPJ/CPF válidos e aleatórios (`GeradorDeDocumentos`), nunca reais.
 
-A suíte tem **251 testes** (última execução completa, 30/12/2026, todos passando). Toda
+A suíte tem **257 testes** (última execução completa, 30/12/2026, todos passando). Toda
 chamada à API nos testes finge vir do BFF (`testes/Api` manda o segredo de teste e um IP de navegador)
 e vai com token: `testes/UsuarioDeTeste` cria a empresa, os perfis, o usuário e o vínculo de
 ADMINISTRADOR (dentro da transação do teste, que é desfeita) e emite o token preso à empresa. Cada
@@ -319,10 +319,11 @@ e os testes foram reescritos mais densos, vários casos por teste.
 | Grupo | Testes |
 |---|---|
 | `DiagramasTest` e `DiagramasBancoTest` (os desenhos usam o padrão de cores e batem com o modelo das tabelas; o modelo bate com o Oracle: campos, tipos, chaves, regras e índices) | 7 |
-| `EmpresaEFilialApiTest` (a plataforma cria a empresa com o primeiro administrador e não enxerga os dados; inativada, a sessão de quem estava nela cai; administrador de empresa não usa as rotas da plataforma; cada sessão só vê a sua empresa; filiais) | 12 |
-| `AutorizacaoApiTest` (nenhuma rota sem regra; cadastros de outra empresa dão 404 em todas as rotas; CONSULTA só lê, OPERADOR não revela nem mexe em usuários; sem empresa só dá para escolher; troca de cargo vale na hora e fica no log com de/para e quem; a empresa nunca fica sem administrador; desativar tira o acesso, inclusive por outro caminho; perfis editáveis menos o ADMINISTRADOR e as permissões exclusivas) | 15 |
+| `EmpresaEFilialApiTest` (a plataforma cria a empresa com o primeiro administrador e não enxerga os dados; inativada, a sessão de quem estava nela cai; administrador de empresa não usa as rotas da plataforma; cada sessão só vê a sua empresa; filiais) | 14 |
+| `AutorizacaoApiTest` (nenhuma rota sem regra; cadastros de outra empresa dão 404 em todas as rotas; CONSULTA só lê, OPERADOR não revela nem mexe em usuários; sem empresa só dá para escolher; troca de cargo vale na hora e fica no log com de/para e quem; a empresa nunca fica sem administrador; desativar tira o acesso, inclusive por outro caminho; perfis editáveis, menos o ADMINISTRADOR; renomear, desativar e reativar) | 19 |
+| `LiberacaoDeGestaoApiTest` (só o ADMINISTRADOR libera a um cargo o cuidado dos usuários ou dos cargos; quem recebe não muda o próprio cargo, não mexe em quem pode mais e não dá o que não tem; convite de quem perdeu a liberação não vale; o banco recusa mesmo se a API não conferir) | 6 |
 | `PessoaApiTest` (tipos, natureza e documento, participação, soma dos sócios) | 15 |
-| `VisaoDePessoasApiTest` (o cargo que só vê o nome dos clientes não recebe CPF, contato nem endereço por rota nenhuma; cada permissão abre só o seu dado; revelar documento não revela contato; dado oculto não ordena a lista nem se altera; mudar o cargo vale na hora; campo novo na resposta precisa ser classificado) | 10 |
+| `VisaoDePessoasApiTest` (o cargo que só vê o nome dos clientes não recebe CPF, contato nem endereço por rota nenhuma; cada permissão abre só o seu dado; revelar documento não revela contato; dado oculto não ordena a lista nem se altera; mudar o cargo vale na hora; campo novo na resposta precisa ser classificado) | 11 |
 | `ContatoEEnderecoApiTest` (as mesmas regras com dono filial e dono pessoa) | 12 |
 | `LogDaAplicacaoTest` (rastro de cada mudança, encadeamento, o que a API não consegue fazer no log) | 7 |
 | `ServidorRealTest` (porta real: 12 pedidos simultâneos contra as travas e contra o log, corpo fragmentado) | 8 |

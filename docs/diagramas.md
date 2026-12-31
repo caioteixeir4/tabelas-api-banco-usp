@@ -226,7 +226,7 @@ erDiagram
     }
     PERMISSAO {
         varchar CODIGO UK
-        boolean EXCLUSIVA_ADMIN
+        boolean SO_ADMIN_LIBERA
     }
 
     class USUARIO,USUARIO_EMPRESA,PERFIL,PERFIL_PERMISSAO,PERMISSAO dado
@@ -424,7 +424,7 @@ sequenceDiagram
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#eef2f7", "primaryBorderColor": "#5d6b7c", "primaryTextColor": "#10161d", "textColor": "#10161d", "titleColor": "#10161d", "tertiaryColor": "#ffffff", "tertiaryTextColor": "#10161d", "lineColor": "#7d8ca0", "edgeLabelBackground": "#eef2f7", "clusterBkg": "#f6f8fb", "clusterBorder": "#9aa8b8", "actorBkg": "#ffffff", "actorBorder": "#5d6b7c", "actorTextColor": "#10161d", "actorLineColor": "#7d8ca0", "signalColor": "#5d6b7c", "signalTextColor": "#10161d", "sequenceNumberColor": "#ffffff", "noteBkgColor": "#dfe5ec", "noteBorderColor": "#5d6b7c", "noteTextColor": "#10161d"}, "flowchart": {"subGraphTitleMargin": {"top": 4, "bottom": 16}}, "sequence": {"wrap": true, "width": 190, "actorMargin": 30}}}%%
 stateDiagram-v2
-    [*] --> CONFIGURAR_2FA: senha, mas é<br/>administrador sem 2FA
+    [*] --> CONFIGURAR_2FA: senha, mas cuida de<br/>acessos e não tem 2FA
     [*] --> COMPLETO: passkey, ou senha<br/>(+ código, se preciso)
     [*] --> CADASTRAR_PASSKEY: código de<br/>recuperação
     CONFIGURAR_2FA --> COMPLETO: ativou o 2FA<br/>(token novo)
@@ -504,7 +504,7 @@ flowchart TB
     Q2 -- não --> X2["401, e a sessão<br/>do navegador cai"]:::ruim
     Q2 -- sim --> Q3{"a rota declara<br/>a sua regra (@Exige)?"}:::pergunta
     Q3 -- "não: fecha" --> X3["403 + erro no log"]:::ruim
-    Q3 -- sim --> Q4{"aceitou os termos?<br/>administrador que entrou<br/>com senha já tem 2FA?"}:::pergunta
+    Q3 -- sim --> Q4{"aceitou os termos?<br/>quem cuida de acessos e<br/>entrou com senha tem 2FA?"}:::pergunta
     Q4 -- não --> X4["403, dizendo<br/>o que falta"]:::meio
     Q4 -- sim --> Q5{"escolheu a empresa,<br/>e o cargo <b>nela</b><br/>tem a permissão?"}:::pergunta
     Q5 -- não --> X5["403"]:::ruim
@@ -562,6 +562,44 @@ flowchart TB
 O dado escondido também não vira pista: não ordena a lista, e quem altera a pessoa não mexe nele nem consegue
 testar se acertou o CPF. As permissões, uma a uma, estão em
 [`api-e-regras.md`](api-e-regras.md#o-que-cada-cargo-vê-das-pessoas).
+
+### Quem mexe no cargo de quem
+
+Carlos tem uma sócia, a Ana. Ele cria o cargo SOCIO e marca nele uma das liberações, ou as duas: cuidar dos
+**usuários** (criar, convidar, tirar e devolver o acesso) e cuidar dos **cargos** (criar, editar e trocar o cargo
+de alguém). A Ana passa a cuidar da equipe, mas não vira administradora:
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#eef2f7", "primaryBorderColor": "#5d6b7c", "primaryTextColor": "#10161d", "textColor": "#10161d", "titleColor": "#10161d", "tertiaryColor": "#ffffff", "tertiaryTextColor": "#10161d", "lineColor": "#7d8ca0", "edgeLabelBackground": "#eef2f7", "clusterBkg": "#f6f8fb", "clusterBorder": "#9aa8b8", "actorBkg": "#ffffff", "actorBorder": "#5d6b7c", "actorTextColor": "#10161d", "actorLineColor": "#7d8ca0", "signalColor": "#5d6b7c", "signalTextColor": "#10161d", "sequenceNumberColor": "#ffffff", "noteBkgColor": "#dfe5ec", "noteBorderColor": "#5d6b7c", "noteTextColor": "#10161d"}, "flowchart": {"subGraphTitleMargin": {"top": 4, "bottom": 16}}, "sequence": {"wrap": true, "width": 190, "actorMargin": 30}}}%%
+flowchart TB
+    P(["alguém quer mudar<br/>um cargo, ou o cargo<br/>de uma pessoa"]):::pessoa --> A{"é o ADMINISTRADOR<br/>da empresa?"}:::pergunta
+    A -- não --> L{"o cargo dele recebeu<br/>a liberação para isso?<br/>usuários ou cargos"}:::pergunta
+    L -- não --> X1["403"]:::ruim
+    L -- sim --> C{"o cargo a mudar é o<br/>ADMINISTRADOR, ou tem<br/>alguma liberação?"}:::pergunta
+    C -- "sim: o próprio<br/>cargo cai aqui" --> X2["403: só o<br/>ADMINISTRADOR<br/>mexe nele"]:::ruim
+    C -- não --> M{"esse cargo pode algo que<br/>o de quem pede<br/>não pode?"}:::pergunta
+    M -- sim --> X3["403: ninguém dá<br/>o que não tem"]:::ruim
+    M -- não --> B{"<b>o banco</b> confere tudo<br/>de novo: passou?"}:::pergunta
+    A -- sim --> B
+    B -- não --> X4["desfaz tudo<br/>ORA-20108, 20117,<br/>20118 ou 20103"]:::ruim
+    B -- sim --> OK["mudou, e vale<br/>na hora"]:::bom
+    OK --> LOG[("<b>LOG_PERMISSAO</b><br/>quem, de, para, quando")]:::dado
+
+    classDef pessoa fill:#cfe0ff,stroke:#2f5fb3,color:#10254a
+    classDef dado fill:#ddd0fb,stroke:#6b46b8,color:#28174e
+    classDef pergunta fill:#fff6c2,stroke:#a88400,color:#332900
+    classDef bom fill:#bdecc9,stroke:#1a7f37,color:#0c2f18
+    classDef ruim fill:#ffc9c2,stroke:#b42318,color:#47120d
+```
+
+- **Só o ADMINISTRADOR dá ou tira uma liberação.** Nenhum outro cargo consegue, nem quem a recebeu.
+- **O último administrador não sai:** mudança que deixaria a empresa sem nenhum é desfeita (`ORA-20103`), até a
+  feita por ele mesmo.
+- **Por que conferir duas vezes:** se a API errar um dia, a Ana ainda não consegue se promover. O banco refaz a
+  conta sozinho, com o usuário que a API informou. O que ele não pega é uma API invadida, que minta sobre quem
+  pediu: aí valem as outras camadas ([seção 12](#12-defesa-em-camadas)).
+
+As regras em texto estão em [`api-e-regras.md`](api-e-regras.md#quem-cuida-dos-usuários-e-dos-cargos).
 
 ## 10. Uma identidade, várias empresas
 
@@ -736,7 +774,7 @@ flowchart TB
 | **R**epudiation: negar o que fez | "não fui eu que dei esse cargo" | gatilho grava quem, de, para e quando; `LOG_ACESSO` com a conta e o IP | C21, C24, C26 |
 | **I**nformation disclosure: ver o que não deve | empresa A lendo a B; Infra lendo clientes | sessão presa à empresa e 404; cada cargo vê só os dados que o administrador marcou; máscara e revelação registrada; VPD | C13 a C20; `VisaoDePessoasApiTest`, `Test-VpdInfra` |
 | **D**enial of service: derrubar | robô testando senhas; corpo gigante | limites por IP no BFF e na API; 64 KB por corpo; a conta bloqueada ainda entra com passkey | C08, C09; `LimiteDePedidosTest` |
-| **E**levation of privilege: ganhar poder | consulta se promovendo; empresa sem administrador | permissão exclusiva do administrador; gatilhos no banco; confirmação recente | C22, C23, C25; `Test-Autorizacao` |
+| **E**levation of privilege: ganhar poder | consulta se promovendo; empresa sem administrador | só o administrador libera a gestão de acessos, e quem a recebe não aumenta o próprio poder; o banco confere o autor de cada mudança; confirmação recente | C22, C23, C25; `Test-Autorizacao` |
 
 Uma negação de serviço em volume, na rede, não é tratada aqui: é papel do proxy ou da nuvem na frente
 do BFF.
